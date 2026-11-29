@@ -2,7 +2,7 @@ import { ApiRequestError, type ApiClient } from "@pass1/core";
 import { createVaultCrypto, webCryptoProvider } from "@pass1/crypto";
 import { KDF_LIMITS } from "@pass1/shared";
 import { beforeEach, describe, expect, it } from "vitest";
-import { deleteForever, isConflict, isWrongPassword, loadVault, restoreItem, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps } from "./session";
+import { changeMasterPassword, deleteForever, isConflict, listDevices, logOutDevice, logOutOtherDevices, isWrongPassword, loadVault, restoreItem, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps } from "./session";
 
 // The phone's session logic, on Node: the browser's crypto provider (which passes the same
 // conformance checks as the phone's) and a fake server that keeps one account and its items.
@@ -17,10 +17,12 @@ const MINIMUM_REAL_KDF = { memoryKiB: KDF_LIMITS.memoryKiB.min, iterations: KDF_
 
 async function makeServer(kdfParams = FAST_KDF) {
   const salt = vault.generateSalt();
-  const { authKey, encryptionKey } = await vault.deriveKeys(PASSWORD, salt, kdfParams);
+  const { authKey: firstAuthKey, encryptionKey } = await vault.deriveKeys(PASSWORD, salt, kdfParams);
+  let authKey = firstAuthKey;
   const { vaultKey, wrappedVaultKey } = await vault.createVaultKey(encryptionKey);
   const itemId = vault.newItemId();
   const item = { id: itemId, revision: 1, createdAt: 0, updatedAt: 0, deletedAt: null as number | null, data: await vault.encryptItem(vaultKey, itemId, { name: "GitHub", password: "gh-secret-111" }) };
+  // Changed in place when the master password changes, like the server's row.
   const account = { user: { id: crypto.randomUUID(), email: EMAIL, plan: "free" as const }, kdfSalt: salt, kdfParams, wrappedVaultKey };
   const state = {
     sessions: new Set<string>(),
@@ -42,13 +44,33 @@ async function makeServer(kdfParams = FAST_KDF) {
     if (!state.reachable) throw new ApiRequestError(0, "INTERNAL", "offline", "errors.offline");
   };
   const api = {
-    prelogin: async () => (online(), { kdfSalt: salt, kdfParams }),
+    prelogin: async () => (online(), { kdfSalt: account.kdfSalt, kdfParams: account.kdfParams }),
     login: async (email: string, key: string, appSession?: { deviceName: string }) => {
       online();
       if (email !== EMAIL || key !== authKey || !appSession) throw fail("INVALID_CREDENTIALS", 401);
       const sessionToken = crypto.randomUUID();
       state.sessions.add(sessionToken);
       return { ...account, sessionToken };
+    },
+    changePassword: async (body: { currentAuthKey: string; newAuthKey: string; newKdfSalt: string; newKdfParams: typeof kdfParams; newWrappedVaultKey: typeof wrappedVaultKey }) => {
+      online();
+      if (body.currentAuthKey !== authKey) throw fail("INVALID_CREDENTIALS", 401);
+      authKey = body.newAuthKey;
+      Object.assign(account, { kdfSalt: body.newKdfSalt, kdfParams: body.newKdfParams, wrappedVaultKey: body.newWrappedVaultKey });
+      for (const token of state.sessions) if (token !== state.sentToken) state.sessions.delete(token);
+      return { ...account };
+    },
+    listSessions: async () => {
+      online();
+      return { sessions: [...state.sessions].map((token) => ({ id: token, createdAt: 0, lastUsedAt: 0, userAgent: null, deviceName: "A phone", current: token === state.sentToken })) };
+    },
+    revokeSession: async (id: string) => {
+      online();
+      state.sessions.delete(id);
+    },
+    revokeOtherSessions: async () => {
+      online();
+      for (const token of state.sessions) if (token !== state.sentToken) state.sessions.delete(token);
     },
     me: async () => {
       online();
@@ -275,6 +297,48 @@ describe("Adding and editing items on the phone", () => {
   });
 });
 
+describe("Changing the master password on the phone", () => {
+  const NEW_PASSWORD = "copper meadow drift falcon 92";
+
+  it("unlocks with the new password afterwards, not the old one, and the items still open", async () => {
+    const session = await logIn(deps, EMAIL, PASSWORD);
+    if (session.status !== "unlocked") return;
+    const updated = await changeMasterPassword(deps, session.account, PASSWORD, NEW_PASSWORD);
+
+    await expect(unlock(deps, updated, PASSWORD).catch((error) => isWrongPassword(error))).resolves.toBe(true);
+    const unlocked = await unlock(deps, updated, NEW_PASSWORD);
+    if (unlocked.status !== "unlocked") return;
+    const { entries } = await loadVault(deps, updated, unlocked.vaultKey);
+    expect(entries[0]!.item?.password).toBe("gh-secret-111");
+  });
+
+  it("sends nothing when the current password is wrong", async () => {
+    const session = await logIn(deps, EMAIL, PASSWORD);
+    if (session.status !== "unlocked") return;
+    const saltBefore = (await server.api.me()).kdfSalt;
+    await expect(changeMasterPassword(deps, session.account, "not my password", NEW_PASSWORD).catch((error) => isWrongPassword(error))).resolves.toBe(true);
+    expect((await server.api.me()).kdfSalt).toBe(saltBefore);
+  });
+});
+
+describe("Seeing and logging out devices", () => {
+  it("lists every device, marks this phone, and logs the others out", async () => {
+    await logIn(deps, EMAIL, PASSWORD);
+    const thisPhone = server.state.sentToken;
+    await logIn(deps, EMAIL, PASSWORD);
+    await logIn(deps, EMAIL, PASSWORD);
+    const devices = await listDevices(deps);
+    expect(devices).toHaveLength(3);
+    expect(devices.filter((device) => device.current)).toHaveLength(1);
+
+    const other = devices.find((device) => !device.current && device.id !== thisPhone)!;
+    await logOutDevice(deps, other.id);
+    expect(await listDevices(deps)).toHaveLength(2);
+    await logOutOtherDevices(deps);
+    expect((await listDevices(deps)).map((device) => device.current)).toEqual([true]);
+  });
+});
+
 describe("Unlocking with Face ID", () => {
   async function lockedWithFaceIdOn() {
     const session = await logIn(deps, EMAIL, PASSWORD);
@@ -372,6 +436,16 @@ describe("Opening the vault offline", () => {
     server.state.reachable = false;
     const names = (await loadVault(deps, session.account, session.vaultKey)).entries.map((entry) => entry.item?.name).sort();
     expect(names).toEqual(["Bank", "GitHub"]);
+  });
+
+  it("stops opening the offline copy with the old password once it's changed", async () => {
+    const session = await syncedOnce();
+    await changeMasterPassword(deps, session.account, PASSWORD, "copper meadow drift falcon 92");
+    lock(deps, session);
+    server.state.reachable = false;
+    const restored = await restoreSession(deps);
+    if (restored.status !== "locked") throw new Error("not locked");
+    await expect(unlock(deps, restored.account, PASSWORD).catch((error) => isWrongPassword(error))).resolves.toBe(true);
   });
 
   it("forgets an item deleted forever on this phone, offline too", async () => {

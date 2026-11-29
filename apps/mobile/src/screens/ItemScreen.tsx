@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { clipboard } from "../clipboard/app-clipboard";
 import { t } from "../i18n";
-import { Button, Notice } from "../ui/controls";
+import { BackButton, Button, Notice } from "../ui/controls";
 import { RADIUS, useColors } from "../ui/theme";
 
 // One item's details. The password stays hidden until asked for; copying clears the clipboard
@@ -66,9 +66,7 @@ export function ItemScreen({ entry, health, onBack, onEdit, onFavorite, onTrash,
   return (
     <ScrollView style={{ backgroundColor: color("bg") }} contentContainerStyle={styles.content}>
       <View style={styles.topBar}>
-        <Pressable accessibilityRole="button" onPress={onBack} style={styles.back}>
-          <Text style={{ color: color("accent"), fontSize: 17 }}>‹ {t("common.back")}</Text>
-        </Pressable>
+        <BackButton onPress={onBack} />
         {item && !inTrash ? (
           <View style={styles.topActions}>
             <Pressable
