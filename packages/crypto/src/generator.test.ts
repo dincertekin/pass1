@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EFF_WORDLIST } from "./eff-wordlist";
 import {
+  createGenerator,
   DEFAULT_PASSPHRASE_OPTIONS,
   DEFAULT_PASSWORD_OPTIONS,
   generatePassphrase,
@@ -85,5 +86,42 @@ describe("randomInt", () => {
     const counts = new Array(6).fill(0);
     for (let i = 0; i < 60_000; i++) counts[randomInt(6)]++;
     for (const count of counts) expect(Math.abs(count - 10_000)).toBeLessThan(500);
+  });
+});
+
+describe("createGenerator", () => {
+  /** Hands out the given bytes in order, so a test knows exactly what the generator drew. */
+  function scriptedBytes(values: number[]) {
+    const bytes = Uint8Array.from(values);
+    let position = 0;
+    let calls = 0;
+    const source = (length: number) => {
+      calls++;
+      const chunk = bytes.slice(position, position + length);
+      position += length;
+      if (chunk.length < length) throw new Error("the test ran out of bytes");
+      return chunk;
+    };
+    return { source, callCount: () => calls };
+  }
+
+  it("draws every random number from the source it is given", () => {
+    const { source } = scriptedBytes([0, 0, 0, 5]);
+    expect(createGenerator(source).randomInt(7)).toBe(5);
+  });
+
+  // 2^32 % 3 is 1, so 0xFFFFFFFF is the one value in the uneven tail and must be drawn again.
+  it("throws away values that would make some numbers more likely, and draws again", () => {
+    const { source, callCount } = scriptedBytes([0xff, 0xff, 0xff, 0xff, 0, 0, 0, 4]);
+    expect(createGenerator(source).randomInt(3)).toBe(1);
+    expect(callCount()).toBe(2);
+  });
+
+  it("gives the same password from the same bytes, so nothing else feeds into it", () => {
+    const bytes = Array.from({ length: 4 * 200 }, (_, i) => (i * 37) % 256);
+    const first = createGenerator(scriptedBytes(bytes).source).generatePassword(DEFAULT_PASSWORD_OPTIONS);
+    const second = createGenerator(scriptedBytes(bytes).source).generatePassword(DEFAULT_PASSWORD_OPTIONS);
+    expect(first).toHaveLength(DEFAULT_PASSWORD_OPTIONS.length);
+    expect(second).toBe(first);
   });
 });
