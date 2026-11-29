@@ -182,6 +182,21 @@ export async function trashItem<Key>(deps: SessionDeps<Key>, account: Account, e
   return toEntry(row, entry.item);
 }
 
+/** Takes an item out of the trash. Output: the entry as it now is. */
+export async function restoreItem<Key>(deps: SessionDeps<Key>, account: Account, entry: VaultEntry): Promise<VaultEntry> {
+  const row = await deps.api.restoreItem(entry.id);
+  await cacheRow(deps, account, row);
+  return toEntry(row, entry.item);
+}
+
+/** Deletes an item from the server and this phone, on every device. It can't be undone. */
+export async function deleteForever<Key>(deps: SessionDeps<Key>, account: Account, entry: VaultEntry): Promise<void> {
+  await deps.api.deleteItem(entry.id);
+  const cached = await readCache(deps.cache, account.user.id);
+  if (!cached) return;
+  await writeCache(deps.cache, { ...cached, rows: applyChanges(cached.rows, { items: [], deletedIds: [entry.id], replacesAll: false }) });
+}
+
 /** True when a save was refused because the item changed on another device. */
 export function isConflict(error: unknown): boolean {
   return error instanceof ApiRequestError && error.code === "CONFLICT";
