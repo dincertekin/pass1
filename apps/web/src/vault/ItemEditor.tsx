@@ -1,4 +1,3 @@
-import type { VaultItem } from "@pass1/crypto";
 import { ArrowLeft } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ApiRequestError } from "../lib/api";
@@ -7,7 +6,7 @@ import { Button } from "../components/ui/Button";
 import { PasswordField, TextAreaField, TextField } from "../components/ui/TextField";
 import { errorMessage } from "../session/session";
 import { PasswordGenerator } from "./PasswordGenerator";
-import type { VaultEntry } from "@pass1/core";
+import { itemFromForm, type VaultEntry } from "@pass1/core";
 import { useVault } from "./vault-store";
 import { t } from "../lib/i18n";
 
@@ -32,15 +31,7 @@ export function ItemEditor({ entry, onSaved, onCancel }: {
     setBusy(true);
     setError(null);
 
-    // Empty optional fields are left out, so they don't take up space in the ciphertext.
-    const item: VaultItem = {
-      name: name.trim(),
-      password,
-      ...(username.trim() && { username: username.trim() }),
-      ...(url.trim() && { url: url.trim() }),
-      ...(notes.trim() && { notes }),
-      ...(existing?.favorite && { favorite: true }),
-    };
+    const item = itemFromForm({ name, username, password, url, notes, favorite: existing?.favorite });
 
     try {
       if (entry) {

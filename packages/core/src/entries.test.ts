@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hostOf, inSection, matchesQuery, safeHref } from "./entries";
+import { itemFromForm } from "./item-form";
 import type { VaultEntry } from "./entries";
 
 function entry(overrides: Partial<VaultEntry> = {}, item: VaultEntry["item"] = { name: "GitHub", password: "x" }): VaultEntry {
@@ -77,5 +78,15 @@ describe("matchesQuery", () => {
   it("lists unreadable items only when there's no query", () => {
     expect(matchesQuery(entry({}, null), "")).toBe(true);
     expect(matchesQuery(entry({}, null), "git")).toBe(false);
+  });
+});
+
+describe("Saving an item from the editor", () => {
+  it("trims the name, username and website, and leaves empty fields out", () => {
+    expect(itemFromForm({ name: "  GitHub ", username: " ada ", password: " p ", url: "", notes: "  ", favorite: false })).toEqual({
+      name: "GitHub",
+      username: "ada",
+      password: " p ",
+    });
   });
 });
