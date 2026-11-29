@@ -1,10 +1,4 @@
-import {
-  DEFAULT_PASSPHRASE_OPTIONS,
-  DEFAULT_PASSWORD_OPTIONS,
-  PASSPHRASE_SEPARATORS,
-  PASSPHRASE_WORDS,
-  PASSWORD_LENGTH,
-} from "@pass1/crypto";
+import { generatorSettingsShape } from "@pass1/core";
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 
@@ -36,26 +30,8 @@ const settingsSchema = z.object({
     .object({ storedMasterPassword: z.boolean(), loggedInOnPhone: z.boolean() })
     .catch({ storedMasterPassword: false, loggedInOnPhone: false }),
 
-  /** The generator remembers what you used last. */
-  generatorKind: z.enum(["password", "passphrase"]).catch("password"),
-  passwordOptions: z
-    .object({
-      length: z.int().min(PASSWORD_LENGTH.min).max(PASSWORD_LENGTH.max),
-      lowercase: z.boolean(),
-      uppercase: z.boolean(),
-      digits: z.boolean(),
-      symbols: z.boolean(),
-      avoidAmbiguous: z.boolean(),
-    })
-    .catch(DEFAULT_PASSWORD_OPTIONS),
-  passphraseOptions: z
-    .object({
-      words: z.int().min(PASSPHRASE_WORDS.min).max(PASSPHRASE_WORDS.max),
-      separator: z.enum(PASSPHRASE_SEPARATORS),
-      capitalize: z.boolean(),
-      includeNumber: z.boolean(),
-    })
-    .catch(DEFAULT_PASSPHRASE_OPTIONS),
+  /** The generator remembers what you used last (the rules are shared with the phone). */
+  ...generatorSettingsShape,
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
