@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, AppState, StyleSheet, Text, View } from "react-native";
 import { clipboard } from "./clipboard/app-clipboard";
 import { ClipboardNotice } from "./clipboard/ClipboardNotice";
-import { SERVER_URL } from "./config";
+import { BUILT_IN_SERVER_URL } from "./config";
 import { nativeCryptoProvider } from "./crypto/native-provider";
 import { errorMessage } from "./error-message";
 import { t } from "./i18n";
@@ -13,7 +13,9 @@ import { EditorScreen } from "./screens/EditorScreen";
 import { ItemScreen } from "./screens/ItemScreen";
 import { BIOMETRIC_LABELS, SettingsScreen } from "./screens/SettingsScreen";
 import { LoginScreen, UnlockScreen, type BiometricOption } from "./screens/AuthScreen";
+import { ServerScreen } from "./screens/ServerScreen";
 import { VaultScreen } from "./screens/VaultScreen";
+import { readChosenServer, saveChosenServer } from "./server/server-choice";
 import { createAppSession } from "./session/app-session";
 import { changeMasterPassword, listDevices, logOutDevice, logOutOtherDevices, lock, logIn, logOut, restoreSession, unlock, unlockWithBiometrics, type Account, type SessionDeps, type SessionState } from "./session/session";
 import { deleteForever, loadVault, pendingChangeCount, restoreItem, saveItem, trashItem } from "./session/vault-sync";
@@ -202,7 +204,7 @@ function Vault({ deps, account, vaultKey, onAccountChanged, onLock, onLogOut }: 
   );
 }
 
-function Pass1({ serverUrl }: { serverUrl: string }) {
+function Pass1({ serverUrl, onChangeServer }: { serverUrl: string; onChangeServer: () => void }) {
   const color = useColors();
   const deps = useMemo(() => createAppSession(serverUrl), [serverUrl]);
   const [crypto, setCrypto] = useState<CryptoState>("checking");
@@ -237,7 +239,7 @@ function Pass1({ serverUrl }: { serverUrl: string }) {
     case "unreachable":
       return <Message text={screen.message} action={{ label: t("common.tryAgain"), onPress: start }} />;
     case "loggedOut":
-      return <LoginScreen cryptoReady={cryptoReady} serverUrl={serverUrl} onLogIn={async (email, password) => setScreen(await logIn(deps, email, password))} />;
+      return <LoginScreen cryptoReady={cryptoReady} serverUrl={serverUrl} onChangeServer={onChangeServer} onLogIn={async (email, password) => setScreen(await logIn(deps, email, password))} />;
     case "locked":
       return (
         <UnlockScreen
@@ -271,10 +273,39 @@ function Pass1({ serverUrl }: { serverUrl: string }) {
   }
 }
 
+type ServerState = { status: "reading" } | { status: "choosing"; current: string | null } | { status: "chosen"; url: string };
+
+/** Which server to use: the one chosen on this phone, else the one the app was built for, else ask. */
+function ServerGate() {
+  const color = useColors();
+  const [server, setServer] = useState<ServerState>({ status: "reading" });
+
+  useEffect(() => {
+    const fallback = (): ServerState => (BUILT_IN_SERVER_URL ? { status: "chosen", url: BUILT_IN_SERVER_URL } : { status: "choosing", current: null });
+    void readChosenServer().then(
+      (chosen) => setServer(chosen ? { status: "chosen", url: chosen } : fallback()),
+      () => setServer(fallback()),
+    );
+  }, []);
+
+  function choose(url: string) {
+    void saveChosenServer(url);
+    setServer({ status: "chosen", url });
+  }
+
+  if (server.status === "reading") return <View style={[styles.center, { backgroundColor: color("bg") }]} />;
+  if (server.status === "choosing") {
+    const { current } = server;
+    return <ServerScreen current={current ?? BUILT_IN_SERVER_URL} builtIn={BUILT_IN_SERVER_URL} onChosen={choose} onBack={current ? () => setServer({ status: "chosen", url: current }) : null} />;
+  }
+  // Keyed by server, so nothing from one server's session carries over to another's.
+  return <Pass1 key={server.url} serverUrl={server.url} onChangeServer={() => setServer({ status: "choosing", current: server.url })} />;
+}
+
 export default function App() {
   return (
     <>
-      {SERVER_URL ? <Pass1 serverUrl={SERVER_URL} /> : <Message text={t("mobile.noServer")} />}
+      <ServerGate />
       <ClipboardNotice />
       <StatusBar style="auto" />
     </>

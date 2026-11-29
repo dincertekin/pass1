@@ -28,7 +28,12 @@ function SlowOnPurpose() {
   return <Text style={[styles.small, { color: color("muted") }]}>{t("common.slowOnPurpose")}</Text>;
 }
 
-export function LoginScreen({ cryptoReady, serverUrl, onLogIn }: { cryptoReady: boolean; serverUrl: string; onLogIn: (email: string, password: string) => Promise<void> }) {
+export function LoginScreen({ cryptoReady, serverUrl, onLogIn, onChangeServer }: {
+  cryptoReady: boolean;
+  serverUrl: string;
+  onLogIn: (email: string, password: string) => Promise<void>;
+  onChangeServer: () => void;
+}) {
   const color = useColors();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -51,11 +56,19 @@ export function LoginScreen({ cryptoReady, serverUrl, onLogIn }: { cryptoReady: 
       title={t("login.title")}
       subtitle={t("login.subtitle")}
       footer={
-        <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`${serverUrl}/register`)} style={styles.footer}>
-          <Text style={{ color: color("muted") }}>
-            {t("login.newHere")} <Text style={{ color: color("accent"), fontWeight: "600" }}>{t("login.createAccount")}</Text>
-          </Text>
-        </Pressable>
+        <>
+          <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(`${serverUrl}/register`)} style={styles.footer}>
+            <Text style={{ color: color("muted") }}>
+              {t("login.newHere")} <Text style={{ color: color("accent"), fontWeight: "600" }}>{t("login.createAccount")}</Text>
+            </Text>
+          </Pressable>
+          {/* Always visible, so nobody logs in to a server they didn't mean to. */}
+          <Pressable accessibilityRole="button" onPress={onChangeServer} style={styles.footer}>
+            <Text style={{ color: color("muted") }}>
+              {t("server.current", { host: new URL(serverUrl).host })} · <Text style={{ color: color("accent"), fontWeight: "600" }}>{t("server.change")}</Text>
+            </Text>
+          </Pressable>
+        </>
       }
     >
       {error ? <Notice>{error}</Notice> : null}
