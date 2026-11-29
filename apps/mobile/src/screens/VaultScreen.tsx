@@ -22,9 +22,11 @@ function Tile({ entry }: { entry: VaultEntry }) {
   );
 }
 
-export function VaultScreen({ entries, error, refreshing, onRefresh, onOpen, onNew, onSettings, onLock }: {
+export function VaultScreen({ entries, error, offline, refreshing, onRefresh, onOpen, onNew, onSettings, onLock }: {
   entries: VaultEntry[] | null;
   error: string | null;
+  /** The server couldn't be reached, so the list is the copy on this phone. */
+  offline: boolean;
   refreshing: boolean;
   onRefresh: () => void;
   onOpen: (entry: VaultEntry) => void;
@@ -65,6 +67,7 @@ export function VaultScreen({ entries, error, refreshing, onRefresh, onOpen, onN
         style={[styles.search, { backgroundColor: color("sunken"), color: color("text") }]}
       />
       {error ? <View style={styles.error}><Notice>{error}</Notice></View> : null}
+      {offline && !error ? <View style={styles.error}><Notice tone="warning">{t("mobile.offline")}</Notice></View> : null}
       <FlatList
         data={visible}
         keyExtractor={(entry) => entry.id}

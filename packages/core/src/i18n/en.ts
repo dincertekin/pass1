@@ -338,6 +338,7 @@ export const EN = {
   "mobile.show": "Show",
   "mobile.hide": "Hide",
   "mobile.open": "Open",
+  "mobile.offline": "Can't reach the server. This is your vault as of the last sync. Saving works again once you're back online.",
   "biometrics.unlockWithFaceID": "Unlock with Face ID",
   "biometrics.unlockWithTouchID": "Unlock with Touch ID",
   "biometrics.unlockWithOpticID": "Unlock with Optic ID",

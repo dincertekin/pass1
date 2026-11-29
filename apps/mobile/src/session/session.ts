@@ -4,10 +4,15 @@
 // The phone signs in with a bearer token (apps/api/src/auth/sessions.ts), kept in the iOS
 // Keychain. Like the web, it keeps no keys at rest: unlocking always needs the master password,
 // and locking drops the vault key from native memory.
+//
+// The encrypted vault is kept on the phone (vault-cache.ts), so it opens and unlocks offline or
+// while the server is down. Saving still needs the server.
+// TODO: saving offline, queued until the server is back. Revisions already catch conflicts.
 
 import { DecryptionError, type VaultCrypto, type VaultItem } from "@pass1/crypto";
 import { ApiRequestError, fetchChangesSince, type ApiClient, type VaultEntry } from "@pass1/core";
 import { storedSize, type AccountResponse, type VaultItemResponse } from "@pass1/shared";
+import { applyChanges, readAnyCache, readCache, writeCache, type CacheStore } from "./vault-cache";
 
 /** Where the session token lives: the Keychain in the app, memory in tests. */
 export interface TokenStore {
@@ -38,6 +43,8 @@ export interface SessionDeps<Key = string> {
   /** Shown in Settings > Devices on the web, e.g. "Ada's iPhone". */
   deviceName: string;
   biometrics: Biometrics<Key>;
+  /** The encrypted vault on this phone, for opening it offline. */
+  cache: CacheStore;
 }
 
 /** What the server says about the account, without the token (that stays in the Keychain). */
@@ -48,9 +55,16 @@ export type SessionState<Key = string> =
   | { status: "locked"; account: Account }
   | { status: "unlocked"; account: Account; vaultKey: Key };
 
+/** The vault as this phone last saw it, and whether the server could be reached. */
+export interface LoadedVault {
+  entries: VaultEntry[];
+  offline: boolean;
+}
+
 /**
  * At app start: is there a session? Output: logged out, or locked (the master password unlocks).
- * Throws ApiRequestError when the server can't be reached, so the screen can offer a retry.
+ * When the server can't be reached, the account comes from the cache. Throws ApiRequestError
+ * only when there's no cache either, so the screen can offer a retry.
  */
 export async function restoreSession<Key>(deps: SessionDeps<Key>): Promise<SessionState<Key>> {
   const token = await deps.tokens.read();
@@ -61,8 +75,11 @@ export async function restoreSession<Key>(deps: SessionDeps<Key>): Promise<Sessi
   } catch (error) {
     if (error instanceof ApiRequestError && error.code === "UNAUTHENTICATED") {
       await forgetToken(deps);
+      await deps.cache.write(null);
       return { status: "loggedOut" };
     }
+    const cached = isUnreachable(error) ? await readAnyCache(deps.cache) : null;
+    if (cached) return { status: "locked", account: cached.account };
     throw error;
   }
 }
@@ -114,13 +131,28 @@ export async function logOut<Key>(deps: SessionDeps<Key>): Promise<SessionState<
   deps.biometrics.turnOff();
   await deps.api.logout().catch(() => {});
   await forgetToken(deps);
+  await deps.cache.write(null);
   return { status: "loggedOut" };
 }
 
-/** Input: the vault key. Output: every item, decrypted, sorted later by the screen. */
-export async function loadVault<Key>(deps: SessionDeps<Key>, vaultKey: Key): Promise<VaultEntry[]> {
-  const { items } = await fetchChangesSince(deps.api, 0);
-  return Promise.all(items.map((row) => decryptRow(deps.vault, vaultKey, row)));
+/**
+ * Brings the cached vault up to date and decrypts it.
+ * Input: the account and its vault key. Output: every item, decrypted (sorted later by the
+ * screen), and whether the server was unreachable, in which case the cached copy is shown.
+ * Only changes since the last sync are fetched. Throws when offline with nothing cached.
+ */
+export async function loadVault<Key>(deps: SessionDeps<Key>, account: Account, vaultKey: Key): Promise<LoadedVault> {
+  const cached = await readCache(deps.cache, account.user.id);
+  let rows = cached?.rows ?? [];
+  try {
+    const changes = await fetchChangesSince(deps.api, cached?.version ?? 0);
+    rows = applyChanges(rows, changes);
+    await writeCache(deps.cache, { account, version: changes.version, rows });
+  } catch (error) {
+    if (!cached || !isUnreachable(error)) throw error;
+    return { entries: await decryptRows(deps.vault, vaultKey, rows), offline: true };
+  }
+  return { entries: await decryptRows(deps.vault, vaultKey, rows), offline: false };
 }
 
 /**
@@ -129,19 +161,25 @@ export async function loadVault<Key>(deps: SessionDeps<Key>, vaultKey: Key): Pro
  * An edit names the revision it's based on; if another device changed the item since, the
  * server refuses with CONFLICT (see isConflict) instead of overwriting the newer version.
  */
-export async function saveItem<Key>(deps: SessionDeps<Key>, vaultKey: Key, existing: VaultEntry | null, item: VaultItem): Promise<VaultEntry> {
+export async function saveItem<Key>(deps: SessionDeps<Key>, account: Account, vaultKey: Key, existing: VaultEntry | null, item: VaultItem): Promise<VaultEntry> {
+  let row: VaultItemResponse;
   if (existing) {
     const data = await deps.vault.encryptItem(vaultKey, existing.id, item);
-    return toEntry(await deps.api.updateItem(existing.id, { data, revision: existing.revision }), item);
+    row = await deps.api.updateItem(existing.id, { data, revision: existing.revision });
+  } else {
+    // Made here, before encrypting, because the ID is bound into the ciphertext.
+    const id = deps.vault.newItemId();
+    row = await deps.api.createItem({ id, data: await deps.vault.encryptItem(vaultKey, id, item) });
   }
-  // Made here, before encrypting, because the ID is bound into the ciphertext.
-  const id = deps.vault.newItemId();
-  return toEntry(await deps.api.createItem({ id, data: await deps.vault.encryptItem(vaultKey, id, item) }), item);
+  await cacheRow(deps, account, row);
+  return toEntry(row, item);
 }
 
 /** Moves an item to the trash. Output: the entry as it now is. */
-export async function trashItem<Key>(deps: SessionDeps<Key>, entry: VaultEntry): Promise<VaultEntry> {
-  return toEntry(await deps.api.trashItem(entry.id), entry.item);
+export async function trashItem<Key>(deps: SessionDeps<Key>, account: Account, entry: VaultEntry): Promise<VaultEntry> {
+  const row = await deps.api.trashItem(entry.id);
+  await cacheRow(deps, account, row);
+  return toEntry(row, entry.item);
 }
 
 /** True when a save was refused because the item changed on another device. */
@@ -152,6 +190,24 @@ export function isConflict(error: unknown): boolean {
 /** True when an error means the master password was wrong. */
 export function isWrongPassword(error: unknown): boolean {
   return error instanceof DecryptionError;
+}
+
+/**
+ * True when the server couldn't answer: no network (status 0) or the server is down (5xx).
+ * Those fall back to the cache. Anything else, like a refused session, must not.
+ */
+function isUnreachable(error: unknown): boolean {
+  return error instanceof ApiRequestError && (error.status === 0 || error.status >= 500);
+}
+
+/**
+ * Puts a saved row into the cache, so it shows offline before the next sync.
+ * The sync position stays: the next sync still fetches everything after it, this row included.
+ */
+async function cacheRow<Key>(deps: SessionDeps<Key>, account: Account, row: VaultItemResponse) {
+  const cached = await readCache(deps.cache, account.user.id);
+  if (!cached) return;
+  await writeCache(deps.cache, { ...cached, rows: applyChanges(cached.rows, { items: [row], deletedIds: [], replacesAll: false }) });
 }
 
 async function forgetToken<Key>(deps: SessionDeps<Key>) {
@@ -166,6 +222,10 @@ function withoutToken(response: AccountResponse): Account {
 
 function toEntry(row: VaultItemResponse, item: VaultItem | null): VaultEntry {
   return { id: row.id, revision: row.revision, updatedAt: row.updatedAt, deletedAt: row.deletedAt, size: storedSize(row.data), item };
+}
+
+function decryptRows<Key>(vault: VaultCrypto<Key>, vaultKey: Key, rows: VaultItemResponse[]): Promise<VaultEntry[]> {
+  return Promise.all(rows.map((row) => decryptRow(vault, vaultKey, row)));
 }
 
 async function decryptRow<Key>(vault: VaultCrypto<Key>, vaultKey: Key, row: VaultItemResponse): Promise<VaultEntry> {

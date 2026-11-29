@@ -1,31 +1,48 @@
 import { ApiRequestError, type ApiClient } from "@pass1/core";
 import { createVaultCrypto, webCryptoProvider } from "@pass1/crypto";
+import { KDF_LIMITS } from "@pass1/shared";
 import { beforeEach, describe, expect, it } from "vitest";
-import { isConflict, isWrongPassword, loadVault, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type SessionDeps } from "./session";
+import { isConflict, isWrongPassword, loadVault, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps } from "./session";
 
 // The phone's session logic, on Node: the browser's crypto provider (which passes the same
-// conformance checks as the phone's) and a fake server that keeps one account and one item.
+// conformance checks as the phone's) and a fake server that keeps one account and its items.
+// Like the real one, the fake server counts vault versions, so syncs can ask for changes only.
 
 const vault = createVaultCrypto(webCryptoProvider);
 const EMAIL = "ada@example.com";
 const PASSWORD = "orbit lantern quiet harbor 47";
 const FAST_KDF = { memoryKiB: 1024, iterations: 1, parallelism: 1 };
+// The cache only accepts an account the server would accept, so tests of it need real settings.
+const MINIMUM_REAL_KDF = { memoryKiB: KDF_LIMITS.memoryKiB.min, iterations: KDF_LIMITS.iterations.min, parallelism: 1 };
 
-async function makeServer() {
+async function makeServer(kdfParams = FAST_KDF) {
   const salt = vault.generateSalt();
-  const { authKey, encryptionKey } = await vault.deriveKeys(PASSWORD, salt, FAST_KDF);
+  const { authKey, encryptionKey } = await vault.deriveKeys(PASSWORD, salt, kdfParams);
   const { vaultKey, wrappedVaultKey } = await vault.createVaultKey(encryptionKey);
   const itemId = vault.newItemId();
   const item = { id: itemId, revision: 1, createdAt: 0, updatedAt: 0, deletedAt: null as number | null, data: await vault.encryptItem(vaultKey, itemId, { name: "GitHub", password: "gh-secret-111" }) };
-  const account = { user: { id: crypto.randomUUID(), email: EMAIL, plan: "free" as const }, kdfSalt: salt, kdfParams: FAST_KDF, wrappedVaultKey };
-  const state = { sessions: new Set<string>(), sentToken: null as string | null, reachable: true, items: [item] };
+  const account = { user: { id: crypto.randomUUID(), email: EMAIL, plan: "free" as const }, kdfSalt: salt, kdfParams, wrappedVaultKey };
+  const state = {
+    sessions: new Set<string>(),
+    sentToken: null as string | null,
+    reachable: true,
+    items: [item],
+    /** The vault version, and the version at which each item last changed or was deleted forever. */
+    version: 1,
+    changedAt: new Map([[itemId, 1]]),
+    deletedForever: [] as { id: string; version: number }[],
+    /** Every `since` a sync asked with, to check that syncs fetch only changes. */
+    sinceAsked: [] as number[],
+  };
+  /** Records a change to an item the way the server's vault_version does. */
+  const touch = (id: string) => state.changedAt.set(id, ++state.version);
 
   const fail = (code: "INVALID_CREDENTIALS" | "UNAUTHENTICATED", status: number) => new ApiRequestError(status, code, code);
   const online = () => {
     if (!state.reachable) throw new ApiRequestError(0, "INTERNAL", "offline", "errors.offline");
   };
   const api = {
-    prelogin: async () => (online(), { kdfSalt: salt, kdfParams: FAST_KDF }),
+    prelogin: async () => (online(), { kdfSalt: salt, kdfParams }),
     login: async (email: string, key: string, appSession?: { deviceName: string }) => {
       online();
       if (email !== EMAIL || key !== authKey || !appSession) throw fail("INVALID_CREDENTIALS", 401);
@@ -42,11 +59,24 @@ async function makeServer() {
       online();
       if (state.sentToken) state.sessions.delete(state.sentToken);
     },
-    listItems: async () => (online(), { items: state.items, deletedIds: [], version: 1, hasMore: false, replacesAll: true }),
+    listItems: async (since: number) => {
+      online();
+      state.sinceAsked.push(since);
+      const replacesAll = since === 0 || since > state.version;
+      const after = replacesAll ? 0 : since;
+      return {
+        items: state.items.filter((row) => state.changedAt.get(row.id)! > after),
+        deletedIds: state.deletedForever.filter((deleted) => deleted.version > after).map((deleted) => deleted.id),
+        version: state.version,
+        hasMore: false,
+        replacesAll,
+      };
+    },
     createItem: async ({ id, data }: { id: string; data: typeof item.data }) => {
       online();
       const row = { id, revision: 1, createdAt: 1, updatedAt: 1, deletedAt: null, data };
       state.items.push(row);
+      touch(id);
       return row;
     },
     updateItem: async (id: string, { data, revision }: { data: typeof item.data; revision: number }) => {
@@ -54,20 +84,30 @@ async function makeServer() {
       const index = state.items.findIndex((row) => row.id === id);
       if (state.items[index]!.revision !== revision) throw new ApiRequestError(409, "CONFLICT", "This item was changed somewhere else.");
       state.items[index] = { ...state.items[index]!, data, revision: revision + 1, updatedAt: 2 };
+      touch(id);
       return state.items[index]!;
     },
     trashItem: async (id: string) => {
       online();
       const index = state.items.findIndex((row) => row.id === id);
       state.items[index] = { ...state.items[index]!, deletedAt: 3, revision: state.items[index]!.revision + 1 };
+      touch(id);
       return state.items[index]!;
     },
   } as unknown as ApiClient;
-  return { api, state };
+  /** Another device deletes an item forever (emptying the trash). */
+  const deleteForever = (id: string) => {
+    state.items = state.items.filter((row) => row.id !== id);
+    state.changedAt.delete(id);
+    state.deletedForever.push({ id, version: ++state.version });
+  };
+  return { api, state, deleteForever, touch };
 }
 
 let server: Awaited<ReturnType<typeof makeServer>>;
 let stored: string | null;
+/** The cache file's contents, as the phone would write them. */
+let cacheText: string | null;
 let keysForgotten: number;
 let deps: SessionDeps<CryptoKey>;
 /** A fake Secure Enclave: holds the copy, and "matches" a face only when told to. */
@@ -76,6 +116,7 @@ let enclave: { copy: CryptoKey | null; faceMatches: boolean; cancelled: boolean 
 beforeEach(async () => {
   server = await makeServer();
   stored = null;
+  cacheText = null;
   keysForgotten = 0;
   deps = {
     api: server.api,
@@ -84,6 +125,7 @@ beforeEach(async () => {
     useToken: (token) => void (server.state.sentToken = token),
     forgetKeys: () => void keysForgotten++,
     deviceName: "Ada's iPhone",
+    cache: { read: async () => cacheText, write: async (text) => void (cacheText = text) },
     biometrics: {
       kind: () => "faceID",
       isOn: () => enclave.copy !== null,
@@ -105,7 +147,7 @@ describe("Logging in on the phone", () => {
     expect(stored).toEqual(expect.any(String));
     expect(JSON.stringify(session)).not.toContain(stored!);
     if (session.status !== "unlocked") return;
-    const entries = await loadVault(deps, session.vaultKey);
+    const { entries } = await loadVault(deps, session.account, session.vaultKey);
     expect(entries.map((entry) => entry.item?.name)).toEqual(["GitHub"]);
   });
 
@@ -160,7 +202,8 @@ describe("Reading the vault", () => {
     if (session.status !== "unlocked") return;
     const [item] = server.state.items;
     server.state.items = [{ ...item!, id: crypto.randomUUID() }]; // the same ciphertext under another ID
-    const [entry] = await loadVault(deps, session.vaultKey);
+    server.touch(server.state.items[0]!.id);
+    const [entry] = (await loadVault(deps, session.account, session.vaultKey)).entries;
     expect(entry!.item).toBeNull();
   });
 });
@@ -169,32 +212,33 @@ describe("Adding and editing items on the phone", () => {
   async function unlocked() {
     const session = await logIn(deps, EMAIL, PASSWORD);
     if (session.status !== "unlocked") throw new Error("not unlocked");
-    return session.vaultKey;
+    return session;
   }
+  const entriesOf = async ({ account, vaultKey }: { account: Account; vaultKey: CryptoKey }) => (await loadVault(deps, account, vaultKey)).entries;
 
   it("adds an item that the server holds only as ciphertext, and that reads back", async () => {
-    const vaultKey = await unlocked();
-    await saveItem(deps, vaultKey, null, { name: "Bank", password: "Xp4$wN7!", notes: "Branch 0042" });
+    const session = await unlocked();
+    await saveItem(deps, session.account, session.vaultKey, null, { name: "Bank", password: "Xp4$wN7!", notes: "Branch 0042" });
     expect(JSON.stringify(server.state.items)).not.toContain("Xp4$wN7!");
-    const names = (await loadVault(deps, vaultKey)).map((entry) => entry.item?.name).sort();
+    const names = (await entriesOf(session)).map((entry) => entry.item?.name).sort();
     expect(names).toEqual(["Bank", "GitHub"]);
   });
 
   it("saves an edit, and refuses one based on an old version instead of overwriting", async () => {
-    const vaultKey = await unlocked();
-    const [entry] = await loadVault(deps, vaultKey);
-    const saved = await saveItem(deps, vaultKey, entry!, { ...entry!.item!, password: "new-secret" });
+    const session = await unlocked();
+    const [entry] = await entriesOf(session);
+    const saved = await saveItem(deps, session.account, session.vaultKey, entry!, { ...entry!.item!, password: "new-secret" });
     expect(saved.revision).toBe(2);
 
-    const stale = saveItem(deps, vaultKey, entry!, { ...entry!.item!, password: "older-edit" });
+    const stale = saveItem(deps, session.account, session.vaultKey, entry!, { ...entry!.item!, password: "older-edit" });
     await expect(stale.catch((error) => isConflict(error))).resolves.toBe(true);
-    expect((await loadVault(deps, vaultKey))[0]!.item?.password).toBe("new-secret");
+    expect((await entriesOf(session))[0]!.item?.password).toBe("new-secret");
   });
 
   it("moves an item to the trash", async () => {
-    const vaultKey = await unlocked();
-    const [entry] = await loadVault(deps, vaultKey);
-    expect((await trashItem(deps, entry!)).deletedAt).not.toBeNull();
+    const session = await unlocked();
+    const [entry] = await entriesOf(session);
+    expect((await trashItem(deps, session.account, entry!)).deletedAt).not.toBeNull();
   });
 });
 
@@ -213,7 +257,7 @@ describe("Unlocking with Face ID", () => {
     const unlocked = await unlockWithBiometrics(deps, locked.account, "Unlock your vault");
     expect(unlocked?.status).toBe("unlocked");
     if (unlocked?.status !== "unlocked") return;
-    expect((await loadVault(deps, unlocked.vaultKey)).map((entry) => entry.item?.name)).toEqual(["GitHub"]);
+    expect((await loadVault(deps, unlocked.account, unlocked.vaultKey)).entries.map((entry) => entry.item?.name)).toEqual(["GitHub"]);
   });
 
   it("falls back to the master password when the copy is gone, as after adding a new face", async () => {
@@ -232,5 +276,102 @@ describe("Unlocking with Face ID", () => {
     await lockedWithFaceIdOn();
     await logOut(deps);
     expect(deps.biometrics.isOn()).toBe(false);
+  });
+});
+
+describe("Opening the vault offline", () => {
+  beforeEach(async () => {
+    server = await makeServer(MINIMUM_REAL_KDF);
+    deps.api = server.api;
+  });
+
+  /** Logs in and syncs once, as happens the first time the vault opens on this phone. */
+  async function syncedOnce() {
+    const session = await logIn(deps, EMAIL, PASSWORD);
+    if (session.status !== "unlocked") throw new Error("not unlocked");
+    await loadVault(deps, session.account, session.vaultKey);
+    return session;
+  }
+
+  it("opens and unlocks the last synced vault with no network", async () => {
+    lock(deps, await syncedOnce());
+    server.state.reachable = false;
+
+    const restored = await restoreSession(deps);
+    expect(restored.status).toBe("locked");
+    if (restored.status !== "locked") return;
+    const session = await unlock(deps, restored.account, PASSWORD);
+    if (session.status !== "unlocked") return;
+    const loaded = await loadVault(deps, session.account, session.vaultKey);
+    expect(loaded.offline).toBe(true);
+    expect(loaded.entries.map((entry) => entry.item?.name)).toEqual(["GitHub"]);
+  });
+
+  it("keeps only ciphertext on the phone, never a password or an item's name", async () => {
+    const session = await syncedOnce();
+    await saveItem(deps, session.account, session.vaultKey, null, { name: "Bank", password: "Xp4$wN7!" });
+    expect(cacheText).not.toBeNull();
+    for (const secret of ["Xp4$wN7!", "Bank", "GitHub", "gh-secret-111", PASSWORD]) expect(cacheText).not.toContain(secret);
+  });
+
+  it("fetches only what changed since the last sync", async () => {
+    const session = await syncedOnce();
+    const versionAfterFirstSync = server.state.version;
+    const id = vault.newItemId();
+    await server.api.createItem({ id, data: await vault.encryptItem(session.vaultKey, id, { name: "Mail", password: "m" }) });
+
+    const { entries } = await loadVault(deps, session.account, session.vaultKey);
+    expect(server.state.sinceAsked).toEqual([0, versionAfterFirstSync]);
+    expect(entries.map((entry) => entry.item?.name).sort()).toEqual(["GitHub", "Mail"]);
+  });
+
+  it("drops an item that another device deleted forever", async () => {
+    const session = await syncedOnce();
+    server.deleteForever(server.state.items[0]!.id);
+    expect((await loadVault(deps, session.account, session.vaultKey)).entries).toEqual([]);
+    server.state.reachable = false;
+    expect((await loadVault(deps, session.account, session.vaultKey)).entries).toEqual([]);
+  });
+
+  it("shows an item saved on this phone offline, before the next sync", async () => {
+    const session = await syncedOnce();
+    await saveItem(deps, session.account, session.vaultKey, null, { name: "Bank", password: "p" });
+    server.state.reachable = false;
+    const names = (await loadVault(deps, session.account, session.vaultKey)).entries.map((entry) => entry.item?.name).sort();
+    expect(names).toEqual(["Bank", "GitHub"]);
+  });
+
+  it("still says the server can't be reached when nothing was synced yet", async () => {
+    await logIn(deps, EMAIL, PASSWORD);
+    server.state.reachable = false;
+    await expect(restoreSession(deps)).rejects.toThrow(ApiRequestError);
+  });
+
+  it("ignores a damaged cache and syncs the whole vault again", async () => {
+    const session = await syncedOnce();
+    cacheText = cacheText!.slice(0, 40);
+    const loaded = await loadVault(deps, session.account, session.vaultKey);
+    expect(server.state.sinceAsked.at(-1)).toBe(0);
+    expect(loaded.entries.map((entry) => entry.item?.name)).toEqual(["GitHub"]);
+  });
+
+  it("never opens another account's cached vault", async () => {
+    const session = await syncedOnce();
+    const someoneElse = { ...session.account, user: { ...session.account.user, id: crypto.randomUUID() } };
+    server.state.reachable = false;
+    await expect(loadVault(deps, someoneElse, session.vaultKey)).rejects.toThrow(ApiRequestError);
+  });
+
+  it("deletes the cached vault on logout", async () => {
+    await syncedOnce();
+    await logOut(deps);
+    expect(cacheText).toBeNull();
+  });
+
+  it("deletes the cached vault when the session was ended elsewhere", async () => {
+    await syncedOnce();
+    server.state.sessions.clear();
+    expect((await restoreSession(deps)).status).toBe("loggedOut");
+    expect(cacheText).toBeNull();
   });
 });

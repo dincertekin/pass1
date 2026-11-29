@@ -64,9 +64,10 @@ function Message({ text, action }: { text: string; action?: { label: string; onP
   );
 }
 
-function Vault({ deps, vaultKey, onLock, onLogOut }: { deps: SessionDeps; vaultKey: string; onLock: () => void; onLogOut: () => void }) {
+function Vault({ deps, account, vaultKey, onLock, onLogOut }: { deps: SessionDeps; account: Account; vaultKey: string; onLock: () => void; onLogOut: () => void }) {
   const [entries, setEntries] = useState<VaultEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState<VaultEntry | null>(null);
   // "new" for a new item, an entry for editing it, null when not editing.
@@ -81,13 +82,15 @@ function Vault({ deps, vaultKey, onLock, onLogOut }: { deps: SessionDeps; vaultK
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      setEntries(await loadVault(deps, vaultKey));
+      const loaded = await loadVault(deps, account, vaultKey);
+      setEntries(loaded.entries);
+      setOffline(loaded.offline);
       setError(null);
     } catch (caught) {
       setError(errorMessage(caught));
     }
     setRefreshing(false);
-  }, [deps, vaultKey]);
+  }, [deps, account, vaultKey]);
 
   useEffect(() => void refresh(), [refresh]);
 
@@ -109,7 +112,7 @@ function Vault({ deps, vaultKey, onLock, onLogOut }: { deps: SessionDeps; vaultK
         onCancel={() => setEditing(null)}
         onReload={() => void refresh().then(() => (setEditing(null), setOpen(null)))}
         onSave={async (item) => {
-          const saved = await saveItem(deps, vaultKey, editing === "new" ? null : editing, item);
+          const saved = await saveItem(deps, account, vaultKey, editing === "new" ? null : editing, item);
           remember(saved);
           setEditing(null);
           setOpen(saved);
@@ -124,7 +127,7 @@ function Vault({ deps, vaultKey, onLock, onLogOut }: { deps: SessionDeps; vaultK
         onBack={() => setOpen(null)}
         onEdit={() => setEditing(open)}
         onTrash={() =>
-          void trashItem(deps, open).then(
+          void trashItem(deps, account, open).then(
             (trashed) => (remember(trashed), setOpen(null)),
             (caught) => setError(errorMessage(caught)),
           )
@@ -133,7 +136,7 @@ function Vault({ deps, vaultKey, onLock, onLogOut }: { deps: SessionDeps; vaultK
     );
   }
   return (
-    <VaultScreen entries={entries} error={error} refreshing={refreshing} onRefresh={() => void refresh()} onOpen={setOpen} onNew={() => setEditing("new")} onSettings={() => setSettingsOpen(true)} onLock={onLock} />
+    <VaultScreen entries={entries} error={error} offline={offline} refreshing={refreshing} onRefresh={() => void refresh()} onOpen={setOpen} onNew={() => setEditing("new")} onSettings={() => setSettingsOpen(true)} onLock={onLock} />
   );
 }
 
@@ -187,6 +190,7 @@ function Pass1({ serverUrl }: { serverUrl: string }) {
       return (
         <Vault
           deps={deps}
+          account={screen.account}
           vaultKey={screen.vaultKey}
           onLock={() => {
             // Pressing Lock clears a copied password at once. Leaving the app doesn't (see clipboard.ts).
