@@ -4,8 +4,9 @@
 // server.json in the app's data folder. During development (not packaged) it defaults to the
 // API on localhost. HTTPS is required except for localhost: the token and every vault change
 // travel over this connection.
-// TODO: a first-run screen to choose the server, once the hosted service has an address. Letting
-// people type any URL is a phishing risk to think through (see docs/cross-platform-roadmap.md).
+// TODO: a screen to choose the server, like the phone's (apps/mobile/src/screens/ServerScreen.tsx),
+// which already handles the phishing risk: it says what a server's operator can do, asks twice
+// for a server the app wasn't built for, and only accepts one that answers like pass1.
 
 import { parseServerAddress } from "@pass1/shared";
 import { app } from "electron";
