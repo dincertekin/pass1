@@ -334,4 +334,8 @@ export const EN = {
   "mobile.checkingCrypto": "Checking this device's encryption…",
   "mobile.cryptoFailed": "This device's encryption didn't pass pass1's checks, so pass1 won't open a vault here. Update the app and try again.",
   "mobile.noServer": "This version of the app doesn't know which pass1 server to use.",
+  "mobile.copy": "Copy",
+  "mobile.show": "Show",
+  "mobile.hide": "Hide",
+  "mobile.open": "Open",
 } as const satisfies Record<string, string | { one?: string; other: string }>;

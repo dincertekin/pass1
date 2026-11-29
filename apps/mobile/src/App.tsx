@@ -3,6 +3,8 @@ import { conformanceChecks } from "@pass1/crypto";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppState, StyleSheet, Text, View } from "react-native";
+import { clipboard } from "./clipboard/app-clipboard";
+import { ClipboardNotice } from "./clipboard/ClipboardNotice";
 import { SERVER_URL } from "./config";
 import { nativeCryptoProvider } from "./crypto/native-provider";
 import { errorMessage } from "./error-message";
@@ -115,7 +117,17 @@ function Pass1({ serverUrl }: { serverUrl: string }) {
         />
       );
     case "unlocked":
-      return <Vault deps={deps} vaultKey={screen.vaultKey} onLock={() => setScreen(lock(deps, screen))} />;
+      return (
+        <Vault
+          deps={deps}
+          vaultKey={screen.vaultKey}
+          onLock={() => {
+            // Pressing Lock clears a copied password at once. Leaving the app doesn't (see clipboard.ts).
+            void clipboard.clearNow();
+            setScreen(lock(deps, screen));
+          }}
+        />
+      );
   }
 }
 
@@ -123,6 +135,7 @@ export default function App() {
   return (
     <>
       {SERVER_URL ? <Pass1 serverUrl={SERVER_URL} /> : <Message text={t("mobile.noServer")} />}
+      <ClipboardNotice />
       <StatusBar style="auto" />
     </>
   );
