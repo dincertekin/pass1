@@ -1,6 +1,6 @@
 import { displayName, hasIssue, hostOf, inSection, matchesQuery, SECTION_MESSAGES, sortByName, tileColor, TILE_COLOR_VALUES, type ItemHealth, type MessageKey, type Section, type VaultEntry } from "@pass1/core";
 import { useMemo, useState } from "react";
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, useColorScheme, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useColorScheme, View } from "react-native";
 import { t } from "../i18n";
 import { Notice } from "../ui/controls";
 import { RADIUS, useColors } from "../ui/theme";
@@ -44,7 +44,7 @@ function subtitle(entry: VaultEntry, section: Section, health: ItemHealth | unde
 function SectionPicker({ section, onChange }: { section: Section; onChange: (section: Section) => void }) {
   const color = useColors();
   return (
-    <View accessibilityRole="tablist" style={styles.sections}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" style={styles.sectionsBar} contentContainerStyle={styles.sections}>
       {SECTIONS.map((option) => {
         const selected = option === section;
         return (
@@ -59,7 +59,7 @@ function SectionPicker({ section, onChange }: { section: Section; onChange: (sec
           </Pressable>
         );
       })}
-    </View>
+    </ScrollView>
   );
 }
 
@@ -148,7 +148,8 @@ const styles = StyleSheet.create({
   lock: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 },
   search: { marginHorizontal: 20, marginTop: 14, marginBottom: 6, height: 44, borderRadius: RADIUS.lg, paddingHorizontal: 12, fontSize: 16 },
   error: { paddingHorizontal: 20, paddingVertical: 6 },
-  sections: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 20, paddingVertical: 8 },
+  sectionsBar: { flexGrow: 0 },
+  sections: { gap: 8, paddingHorizontal: 20, paddingVertical: 8 },
   sectionChip: { borderRadius: 16, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
   list: { paddingHorizontal: 12, paddingBottom: 40 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 8, paddingVertical: 10, borderRadius: RADIUS.lg },
