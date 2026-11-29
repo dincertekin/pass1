@@ -8,7 +8,11 @@ import Foundation
 //   unlocked. pass1 locks whenever it leaves the screen, so it never needs to read it otherwise.
 // - Left out of iCloud and computer backups, like the Keychain items marked ThisDeviceOnly.
 //   A restored phone syncs the vault again instead.
+//
+// It lives in the App Group folder that the AutoFill extension can read too
+// (autofill/Extension/VaultFileLocation.swift must name the same place).
 
+private let appGroup = "group.app.pass1.mobile"
 private let folderName = "pass1"
 private let fileName = "vault-cache.json"
 
@@ -35,10 +39,29 @@ public class Pass1VaultCacheModule: Module {
   }
 }
 
-/// Application Support/pass1/vault-cache.json, creating the folder the first time.
+/// Library/Application Support/pass1/vault-cache.json in the App Group folder, creating the
+/// folder the first time. Without the App Group (a build without the AutoFill extension), the
+/// app's own Application Support folder.
 private func cacheFile() throws -> URL {
-  let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-  var folder = support.appendingPathComponent(folderName, isDirectory: true)
+  let fileManager = FileManager.default
+  let ownSupport = try fileManager.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+  let ownFolder = ownSupport.appendingPathComponent(folderName, isDirectory: true)
+  guard let group = fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
+    return try prepare(folder: ownFolder)
+  }
+  let groupFolder = group.appendingPathComponent("Library/Application Support/\(folderName)", isDirectory: true)
+  let file = try prepare(folder: groupFolder)
+  // Versions before AutoFill kept the file in the app's own folder: move it over once.
+  let oldFile = ownFolder.appendingPathComponent(fileName)
+  if fileManager.fileExists(atPath: oldFile.path), !fileManager.fileExists(atPath: file.path) {
+    try fileManager.moveItem(at: oldFile, to: file)
+  }
+  return file
+}
+
+/// Creates the folder, keeps it out of backups, and returns the cache file's place in it.
+private func prepare(folder: URL) throws -> URL {
+  var folder = folder
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
   // Set on the folder, not the file: an atomic write replaces the file, and the replacement
   // wouldn't carry the flag. Everything inside an excluded folder stays out of backups.

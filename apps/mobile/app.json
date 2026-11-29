@@ -25,7 +25,8 @@
       "package": "app.pass1.mobile"
     },
     "plugins": [
-      "expo-secure-store"
+      "expo-secure-store",
+      "./plugins/with-autofill-extension"
     ]
   }
 }
