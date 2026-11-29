@@ -135,7 +135,8 @@ npm test            # run all tests
 npm run dev:api     # API on http://localhost:3000 (database in apps/api/data/pglite, no setup needed)
 npm run dev:web     # web app on http://localhost:5173
 npm run dev:desktop # the desktop app, against the API on localhost:3000 (start dev:api first)
-npm run ios -w @pass1/mobile  # the phone app in the iOS Simulator (needs Xcode and CocoaPods)
+npm run ios -w @pass1/mobile  # the phone app in the iOS Simulator (needs Xcode and CocoaPods), against
+                              # the API on localhost:3000; EXPO_PUBLIC_PASS1_SERVER_URL sets another server
 npm run mail:dev    # once: starts Mailpit in Docker, which catches sign-up emails (http://localhost:8025)
 npm run test:e2e    # builds, then runs the browser tests (uses your installed Google Chrome)
 ```
