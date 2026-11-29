@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { describeUserAgent, isPhone } from "./user-agent";
+import { createTranslator } from "./i18n/translate";
+import { EN } from "./i18n/en";
+import { describeUserAgent as describeIn, isPhone } from "./user-agent";
+
+const describeUserAgent = (ua: string | null) => describeIn(ua, createTranslator(EN, "en"));
 
 describe("describeUserAgent", () => {
   it.each([
