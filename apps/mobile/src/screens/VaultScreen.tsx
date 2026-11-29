@@ -22,12 +22,13 @@ function Tile({ entry }: { entry: VaultEntry }) {
   );
 }
 
-export function VaultScreen({ entries, error, refreshing, onRefresh, onOpen, onLock }: {
+export function VaultScreen({ entries, error, refreshing, onRefresh, onOpen, onNew, onLock }: {
   entries: VaultEntry[] | null;
   error: string | null;
   refreshing: boolean;
   onRefresh: () => void;
   onOpen: (entry: VaultEntry) => void;
+  onNew: () => void;
   onLock: () => void;
 }) {
   const color = useColors();
@@ -39,9 +40,14 @@ export function VaultScreen({ entries, error, refreshing, onRefresh, onOpen, onL
     <View style={[styles.screen, { backgroundColor: color("bg") }]}>
       <View style={styles.header}>
         <Text accessibilityRole="header" style={[styles.title, { color: color("text") }]}>{t("nav.vault")}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={t("account.lockNow")} onPress={onLock} style={[styles.lock, { backgroundColor: color("sunken") }]}>
-          <Text style={{ color: color("text"), fontWeight: "600" }}>{t("account.lockNow")}</Text>
-        </Pressable>
+        <View style={styles.headerButtons}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("account.lockNow")} onPress={onLock} style={[styles.lock, { backgroundColor: color("sunken") }]}>
+            <Text style={{ color: color("text"), fontWeight: "600" }}>{t("account.lockNow")}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("list.newItem")} onPress={onNew} style={[styles.lock, { backgroundColor: color("accent") }]}>
+            <Text style={{ color: color("on-accent"), fontWeight: "700" }}>+ {t("list.new")}</Text>
+          </Pressable>
+        </View>
       </View>
       <TextInput
         placeholder={t("list.search", { count: total })}
@@ -81,6 +87,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, paddingTop: 64 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20 },
   title: { fontSize: 32, fontWeight: "700" },
+  headerButtons: { flexDirection: "row", gap: 8 },
   lock: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 },
   search: { marginHorizontal: 20, marginTop: 14, marginBottom: 6, height: 44, borderRadius: RADIUS.lg, paddingHorizontal: 12, fontSize: 16 },
   error: { paddingHorizontal: 20, paddingVertical: 6 },
