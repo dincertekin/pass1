@@ -16,6 +16,17 @@ export interface TokenStore {
 }
 
 /** `Key` is the crypto provider's key type: a native handle (string) in the app, CryptoKey in tests. */
+/** Optional unlock with Face ID or Touch ID (modules/pass1-crypto/ios/BiometricVault.swift). */
+export interface Biometrics<Key> {
+  /** "faceID" or "touchID" when it can be used on this device, otherwise null. */
+  kind(): "faceID" | "touchID" | "opticID" | null;
+  isOn(): boolean;
+  turnOn(vaultKey: Key): Promise<void>;
+  /** Output: the vault key, or null when the protected copy is gone (biometrics changed). Rejects when cancelled. */
+  unlock(prompt: string): Promise<Key | null>;
+  turnOff(): void;
+}
+
 export interface SessionDeps<Key = string> {
   api: ApiClient;
   vault: VaultCrypto<Key>;
@@ -26,6 +37,7 @@ export interface SessionDeps<Key = string> {
   forgetKeys(): void;
   /** Shown in Settings > Devices on the web, e.g. "Ada's iPhone". */
   deviceName: string;
+  biometrics: Biometrics<Key>;
 }
 
 /** What the server says about the account, without the token (that stays in the Keychain). */
@@ -79,6 +91,16 @@ export async function unlock<Key>(deps: SessionDeps<Key>, account: Account, mast
   return { status: "unlocked", account, vaultKey: await deps.vault.unwrapVaultKey(encryptionKey, account.wrappedVaultKey) };
 }
 
+/**
+ * Unlocks with Face ID or Touch ID. Output: the unlocked session, or null when biometric unlock
+ * is no longer possible (it turned itself off after a biometric change), so the screen asks for
+ * the master password. Rejects when the person cancels.
+ */
+export async function unlockWithBiometrics<Key>(deps: SessionDeps<Key>, account: Account, prompt: string): Promise<SessionState<Key> | null> {
+  const vaultKey = await deps.biometrics.unlock(prompt);
+  return vaultKey === null ? null : { status: "unlocked", account, vaultKey };
+}
+
 /** Locks: the vault key leaves native memory. Output: the locked session. */
 export function lock<Key>(deps: SessionDeps<Key>, state: SessionState<Key>): SessionState<Key> {
   deps.forgetKeys();
@@ -88,6 +110,8 @@ export function lock<Key>(deps: SessionDeps<Key>, state: SessionState<Key>): Ses
 /** Logs out here and on the server. The token is forgotten even if the server can't be reached. */
 export async function logOut<Key>(deps: SessionDeps<Key>): Promise<SessionState<Key>> {
   deps.forgetKeys();
+  // The next person to log in on this phone mustn't inherit the biometric copy of this vault key.
+  deps.biometrics.turnOff();
   await deps.api.logout().catch(() => {});
   await forgetToken(deps);
   return { status: "loggedOut" };

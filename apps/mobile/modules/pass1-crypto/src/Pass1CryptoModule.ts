@@ -14,6 +14,15 @@ declare class Pass1CryptoNative extends NativeModule<{}> {
   randomUUID(): string;
   /** Drops every key, for locking the vault. Their handles stop working. */
   forgetKeys(): void;
+  /** "faceID", "touchID" or "opticID" when biometrics can be used now, otherwise null. */
+  biometricKind(): "faceID" | "touchID" | "opticID" | null;
+  /** True when biometric unlock is turned on (a protected copy of the vault key exists). */
+  hasBiometricUnlock(): boolean;
+  /** Stores a copy of this vault key that only Face ID or Touch ID can read. */
+  enableBiometricUnlock(vaultKey: string): Promise<void>;
+  /** Asks for Face ID or Touch ID. Output: a vault key handle, or null when the copy is gone. Rejects when cancelled. */
+  unlockWithBiometrics(prompt: string): Promise<string | null>;
+  disableBiometricUnlock(): void;
 }
 
 export default requireNativeModule<Pass1CryptoNative>("Pass1Crypto");

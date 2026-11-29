@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
@@ -67,11 +67,39 @@ export function LoginScreen({ cryptoReady, serverUrl, onLogIn }: { cryptoReady: 
   );
 }
 
-export function UnlockScreen({ email, cryptoReady, onUnlock, onLogOut }: { email: string; cryptoReady: boolean; onUnlock: (password: string) => Promise<void>; onLogOut: () => void }) {
+/** Unlocking with Face ID or Touch ID, when it's on. `unlock` resolves false when it turned itself off. */
+export type BiometricOption = { label: string; unlock: () => Promise<boolean> };
+
+export function UnlockScreen({ email, cryptoReady, biometric, onUnlock, onLogOut }: {
+  email: string;
+  cryptoReady: boolean;
+  biometric: BiometricOption | null;
+  onUnlock: (password: string) => Promise<void>;
+  onLogOut: () => void;
+}) {
   const color = useColors();
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [biometricGone, setBiometricGone] = useState(false);
+  const [askedOnce, setAskedOnce] = useState(false);
+
+  async function unlockWithBiometrics() {
+    if (!biometric) return;
+    setError(null);
+    try {
+      if (!(await biometric.unlock())) setBiometricGone(true);
+    } catch {
+      // Cancelled: the master password field is right there.
+    }
+  }
+
+  // Ask once by itself when the screen appears and the crypto checks have passed.
+  useEffect(() => {
+    if (!biometric || !cryptoReady || askedOnce) return;
+    setAskedOnce(true);
+    void unlockWithBiometrics();
+  }, [biometric, cryptoReady, askedOnce]);
 
   async function submit() {
     setBusy(true);
@@ -98,7 +126,11 @@ export function UnlockScreen({ email, cryptoReady, onUnlock, onLogOut }: { email
       }
     >
       {error ? <Notice>{error}</Notice> : null}
-      <Field label={t("common.masterPassword")} secureTextEntry textContentType="password" autoFocus value={password} onChangeText={setPassword} onSubmitEditing={() => void submit()} />
+      {biometricGone ? <Notice tone="warning">{t("biometrics.turnedOff")}</Notice> : null}
+      {biometric && !biometricGone ? (
+        <Button title={biometric.label} disabled={!cryptoReady} onPress={() => void unlockWithBiometrics()} />
+      ) : null}
+      <Field label={t("common.masterPassword")} secureTextEntry textContentType="password" autoFocus={!biometric} value={password} onChangeText={setPassword} onSubmitEditing={() => void submit()} />
       <Button title={busy ? t("common.unlockingVault") : t("unlock.submit")} busy={busy} disabled={!cryptoReady || !password} onPress={() => void submit()} />
       {!cryptoReady ? <Text style={[styles.small, { color: color("muted") }]}>{t("mobile.checkingCrypto")}</Text> : busy ? <SlowOnPurpose /> : null}
     </AuthLayout>

@@ -338,4 +338,9 @@ export const EN = {
   "mobile.show": "Show",
   "mobile.hide": "Hide",
   "mobile.open": "Open",
+  "biometrics.unlockWithFaceID": "Unlock with Face ID",
+  "biometrics.unlockWithTouchID": "Unlock with Touch ID",
+  "biometrics.unlockWithOpticID": "Unlock with Optic ID",
+  "biometrics.hint": "Opens pass1 on this phone without the master password. Anyone who can unlock this phone with their face or finger can then open your vault. Adding a new face or fingerprint turns it off.",
+  "biometrics.turnedOff": "Face ID or Touch ID changed on this phone, so pass1 turned it off. Unlock with your master password, then turn it on again in Settings.",
 } as const satisfies Record<string, string | { one?: string; other: string }>;

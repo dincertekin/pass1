@@ -8,7 +8,10 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "app.pass1.mobile"
+      "bundleIdentifier": "app.pass1.mobile",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "If you turn it on, pass1 uses Face ID to unlock your vault on this iPhone instead of the master password."
+      }
     },
     "android": {
       "adaptiveIcon": {

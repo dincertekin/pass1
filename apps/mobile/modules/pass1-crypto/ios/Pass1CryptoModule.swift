@@ -50,6 +50,11 @@ private final class KeyStore {
     return key
   }
 
+  // Kept separate from get(), so the only way key bytes leave the store is into the Keychain.
+  fileprivate func rawBytes(_ handle: String) throws -> Data {
+    try get(handle).withUnsafeBytes { Data($0) }
+  }
+
   func removeAll() {
     lock.lock(); defer { lock.unlock() }
     keys.removeAll()
@@ -116,6 +121,30 @@ public class Pass1CryptoModule: Module {
 
     Function("forgetKeys") {
       self.keys.removeAll()
+    }
+
+    // Optional biometric unlock (BiometricVault.swift).
+    Function("biometricKind") { () -> String? in
+      BiometricVault.availableKind()
+    }
+
+    Function("hasBiometricUnlock") { () -> Bool in
+      BiometricVault.exists()
+    }
+
+    AsyncFunction("enableBiometricUnlock") { (vaultKey: String) in
+      try BiometricVault.store(self.keys.rawBytes(vaultKey))
+    }
+
+    // Output: a handle for the vault key, or nil when there's no usable copy.
+    AsyncFunction("unlockWithBiometrics") { (prompt: String) -> String? in
+      guard let raw = try BiometricVault.read(prompt: prompt) else { return nil }
+      guard raw.count == keyLengthBytes else { throw CryptoFailure("stored key has the wrong length") }
+      return self.keys.add(SymmetricKey(data: raw))
+    }
+
+    Function("disableBiometricUnlock") {
+      BiometricVault.delete()
     }
   }
 

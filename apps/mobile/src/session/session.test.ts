@@ -1,7 +1,7 @@
 import { ApiRequestError, type ApiClient } from "@pass1/core";
 import { createVaultCrypto, webCryptoProvider } from "@pass1/crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { isConflict, isWrongPassword, loadVault, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, type SessionDeps } from "./session";
+import { isConflict, isWrongPassword, loadVault, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type SessionDeps } from "./session";
 
 // The phone's session logic, on Node: the browser's crypto provider (which passes the same
 // conformance checks as the phone's) and a fake server that keeps one account and one item.
@@ -70,6 +70,8 @@ let server: Awaited<ReturnType<typeof makeServer>>;
 let stored: string | null;
 let keysForgotten: number;
 let deps: SessionDeps<CryptoKey>;
+/** A fake Secure Enclave: holds the copy, and "matches" a face only when told to. */
+let enclave: { copy: CryptoKey | null; faceMatches: boolean; cancelled: boolean };
 
 beforeEach(async () => {
   server = await makeServer();
@@ -82,7 +84,18 @@ beforeEach(async () => {
     useToken: (token) => void (server.state.sentToken = token),
     forgetKeys: () => void keysForgotten++,
     deviceName: "Ada's iPhone",
+    biometrics: {
+      kind: () => "faceID",
+      isOn: () => enclave.copy !== null,
+      turnOn: async (vaultKey) => void (enclave.copy = vaultKey),
+      unlock: async () => {
+        if (enclave.cancelled) throw new Error("cancelled");
+        return enclave.faceMatches ? enclave.copy : null;
+      },
+      turnOff: () => void (enclave.copy = null),
+    },
   };
+  enclave = { copy: null, faceMatches: true, cancelled: false };
 });
 
 describe("Logging in on the phone", () => {
@@ -182,5 +195,42 @@ describe("Adding and editing items on the phone", () => {
     const vaultKey = await unlocked();
     const [entry] = await loadVault(deps, vaultKey);
     expect((await trashItem(deps, entry!)).deletedAt).not.toBeNull();
+  });
+});
+
+describe("Unlocking with Face ID", () => {
+  async function lockedWithFaceIdOn() {
+    const session = await logIn(deps, EMAIL, PASSWORD);
+    if (session.status !== "unlocked") throw new Error("not unlocked");
+    await deps.biometrics.turnOn(session.vaultKey);
+    const locked = lock(deps, session);
+    if (locked.status !== "locked") throw new Error("not locked");
+    return locked;
+  }
+
+  it("opens the vault without the master password once turned on", async () => {
+    const locked = await lockedWithFaceIdOn();
+    const unlocked = await unlockWithBiometrics(deps, locked.account, "Unlock your vault");
+    expect(unlocked?.status).toBe("unlocked");
+    if (unlocked?.status !== "unlocked") return;
+    expect((await loadVault(deps, unlocked.vaultKey)).map((entry) => entry.item?.name)).toEqual(["GitHub"]);
+  });
+
+  it("falls back to the master password when the copy is gone, as after adding a new face", async () => {
+    const locked = await lockedWithFaceIdOn();
+    enclave.faceMatches = false;
+    expect(await unlockWithBiometrics(deps, locked.account, "Unlock your vault")).toBeNull();
+  });
+
+  it("stays locked when the person cancels", async () => {
+    const locked = await lockedWithFaceIdOn();
+    enclave.cancelled = true;
+    await expect(unlockWithBiometrics(deps, locked.account, "Unlock your vault")).rejects.toThrow();
+  });
+
+  it("turns off on logout, so the next person on this phone can't use it", async () => {
+    await lockedWithFaceIdOn();
+    await logOut(deps);
+    expect(deps.biometrics.isOn()).toBe(false);
   });
 });
