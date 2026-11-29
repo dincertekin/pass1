@@ -14,6 +14,7 @@ Everything below is done and tested. What's next is in the [roadmap](../README.m
 - [x] Config from env, validated at startup
 - [x] Auth: prelogin with fake salts for unknown emails, register, login, logout; hashed session tokens in an httpOnly, Secure, SameSite=Strict cookie
 - [x] Rate limits, security headers, Origin check on every request that changes data, per-account login throttle
+- [x] Phone app: copy (local to the phone, cleared again), add, edit and trash items; optional Face ID or Touch ID unlock
 - [x] Phone app: log in, unlock, vault list with search and item details on iOS; token in the Keychain; locks when the app leaves the screen
 - [x] Phone app foundation (Expo SDK 58): our own native crypto module for iOS, passing every conformance check in the simulator
 - [x] Desktop app (Electron): the web build served from inside the app, the session token kept by the OS keychain and never shown to the page, locks on sleep, hardened and tested (including the heap test); unsigned builds for now

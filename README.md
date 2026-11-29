@@ -77,7 +77,7 @@ The latest security review, with every finding and accepted risk: [docs/security
 | A malicious server operator reading vaults | A compromised server serving malicious JavaScript (a limit of every web-based password manager; the desktop app ships its own code and isn't affected) |
 | Traffic interception | Weak master passwords (Argon2id slows guessing but can't prevent it) |
 | Guessing a master password through the login form, from one machine or many | A malicious server rolling an item back to an older version, or hiding an item |
-| Creating accounts in bulk cheaply: each sign-up costs about a second of computing | |
+| Creating accounts in bulk cheaply: each sign-up costs about a second of computing | Someone who can unlock your phone with their face or finger, if you turned on Face ID or Touch ID for pass1 (off by default) |
 | Finding out which emails have accounts: sign-up always says "check your inbox", and the email tells the owner what happened | |
 
 **What the server can see:** your email, and for an hour, any email address someone asked to sign up with; how many items you have and their sizes (padded to 256 bytes); when each was created, changed, moved to the trash or deleted (the IDs of deleted items are kept, so your other devices can remove them too); and, for each logged-in device, the browser name (or the name an app gives its device) and when it was last used. It never sees item names, websites, usernames, passwords or notes, and it doesn't log IP addresses.

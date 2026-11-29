@@ -19,5 +19,12 @@ export function createAppSession(serverUrl: string): SessionDeps {
     useToken: (next) => void (token = next),
     forgetKeys: () => Pass1Crypto.forgetKeys(),
     deviceName: DEVICE_NAME,
+    biometrics: {
+      kind: () => Pass1Crypto.biometricKind(),
+      isOn: () => Pass1Crypto.hasBiometricUnlock(),
+      turnOn: (vaultKey) => Pass1Crypto.enableBiometricUnlock(vaultKey),
+      unlock: (prompt) => Pass1Crypto.unlockWithBiometrics(prompt),
+      turnOff: () => Pass1Crypto.disableBiometricUnlock(),
+    },
   };
 }

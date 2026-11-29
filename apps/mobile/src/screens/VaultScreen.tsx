@@ -22,13 +22,14 @@ function Tile({ entry }: { entry: VaultEntry }) {
   );
 }
 
-export function VaultScreen({ entries, error, refreshing, onRefresh, onOpen, onNew, onLock }: {
+export function VaultScreen({ entries, error, refreshing, onRefresh, onOpen, onNew, onSettings, onLock }: {
   entries: VaultEntry[] | null;
   error: string | null;
   refreshing: boolean;
   onRefresh: () => void;
   onOpen: (entry: VaultEntry) => void;
   onNew: () => void;
+  onSettings: () => void;
   onLock: () => void;
 }) {
   const color = useColors();
@@ -41,6 +42,9 @@ export function VaultScreen({ entries, error, refreshing, onRefresh, onOpen, onN
       <View style={styles.header}>
         <Text accessibilityRole="header" style={[styles.title, { color: color("text") }]}>{t("nav.vault")}</Text>
         <View style={styles.headerButtons}>
+          <Pressable accessibilityRole="button" accessibilityLabel={t("account.settings")} onPress={onSettings} style={[styles.lock, { backgroundColor: color("sunken") }]}>
+            <Text style={{ color: color("text"), fontWeight: "600" }}>{t("account.settings")}</Text>
+          </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel={t("account.lockNow")} onPress={onLock} style={[styles.lock, { backgroundColor: color("sunken") }]}>
             <Text style={{ color: color("text"), fontWeight: "600" }}>{t("account.lockNow")}</Text>
           </Pressable>

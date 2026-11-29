@@ -11,10 +11,11 @@ import { errorMessage } from "./error-message";
 import { t } from "./i18n";
 import { EditorScreen } from "./screens/EditorScreen";
 import { ItemScreen } from "./screens/ItemScreen";
-import { LoginScreen, UnlockScreen } from "./screens/AuthScreen";
+import { BIOMETRIC_LABELS, SettingsScreen } from "./screens/SettingsScreen";
+import { LoginScreen, UnlockScreen, type BiometricOption } from "./screens/AuthScreen";
 import { VaultScreen } from "./screens/VaultScreen";
 import { createAppSession } from "./session/app-session";
-import { loadVault, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, type SessionDeps, type SessionState } from "./session/session";
+import { loadVault, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps, type SessionState } from "./session/session";
 import { Button, Notice } from "./ui/controls";
 import { useColors } from "./ui/theme";
 
@@ -39,6 +40,20 @@ async function cryptoPassesChecks(): Promise<boolean> {
   return true;
 }
 
+/** The unlock screen's Face ID or Touch ID button, when it's turned on and usable here. */
+function biometricOption(deps: SessionDeps, account: Account, show: (screen: Screen) => void): BiometricOption | null {
+  const kind = deps.biometrics.kind();
+  if (!kind || !deps.biometrics.isOn()) return null;
+  return {
+    label: t(BIOMETRIC_LABELS[kind]),
+    unlock: async () => {
+      const unlocked = await unlockWithBiometrics(deps, account, t("unlock.title"));
+      if (unlocked) show(unlocked);
+      return unlocked !== null;
+    },
+  };
+}
+
 function Message({ text, action }: { text: string; action?: { label: string; onPress: () => void } }) {
   const color = useColors();
   return (
@@ -49,13 +64,14 @@ function Message({ text, action }: { text: string; action?: { label: string; onP
   );
 }
 
-function Vault({ deps, vaultKey, onLock }: { deps: SessionDeps; vaultKey: string; onLock: () => void }) {
+function Vault({ deps, vaultKey, onLock, onLogOut }: { deps: SessionDeps; vaultKey: string; onLock: () => void; onLogOut: () => void }) {
   const [entries, setEntries] = useState<VaultEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState<VaultEntry | null>(null);
   // "new" for a new item, an entry for editing it, null when not editing.
   const [editing, setEditing] = useState<VaultEntry | "new" | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   /** Puts a saved or trashed entry into the list, replacing its old version. */
   function remember(saved: VaultEntry) {
@@ -75,6 +91,17 @@ function Vault({ deps, vaultKey, onLock }: { deps: SessionDeps; vaultKey: string
 
   useEffect(() => void refresh(), [refresh]);
 
+  if (settingsOpen) {
+    return (
+      <SettingsScreen
+        biometricKind={deps.biometrics.kind()}
+        biometricOn={deps.biometrics.isOn()}
+        onBiometricChange={async (on) => (on ? deps.biometrics.turnOn(vaultKey) : deps.biometrics.turnOff())}
+        onLogOut={onLogOut}
+        onBack={() => setSettingsOpen(false)}
+      />
+    );
+  }
   if (editing) {
     return (
       <EditorScreen
@@ -106,7 +133,7 @@ function Vault({ deps, vaultKey, onLock }: { deps: SessionDeps; vaultKey: string
     );
   }
   return (
-    <VaultScreen entries={entries} error={error} refreshing={refreshing} onRefresh={() => void refresh()} onOpen={setOpen} onNew={() => setEditing("new")} onLock={onLock} />
+    <VaultScreen entries={entries} error={error} refreshing={refreshing} onRefresh={() => void refresh()} onOpen={setOpen} onNew={() => setEditing("new")} onSettings={() => setSettingsOpen(true)} onLock={onLock} />
   );
 }
 
@@ -151,6 +178,7 @@ function Pass1({ serverUrl }: { serverUrl: string }) {
         <UnlockScreen
           email={screen.account.user.email}
           cryptoReady={cryptoReady}
+          biometric={biometricOption(deps, screen.account, setScreen)}
           onUnlock={async (password) => setScreen(await unlock(deps, screen.account, password))}
           onLogOut={() => void logOut(deps).then(setScreen)}
         />
@@ -164,6 +192,10 @@ function Pass1({ serverUrl }: { serverUrl: string }) {
             // Pressing Lock clears a copied password at once. Leaving the app doesn't (see clipboard.ts).
             void clipboard.clearNow();
             setScreen(lock(deps, screen));
+          }}
+          onLogOut={() => {
+            void clipboard.clearNow();
+            void logOut(deps).then(setScreen);
           }}
         />
       );
