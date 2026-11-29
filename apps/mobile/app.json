@@ -11,7 +11,8 @@
       "bundleIdentifier": "app.pass1.mobile",
       "infoPlist": {
         "NSFaceIDUsageDescription": "If you turn it on, pass1 uses Face ID to unlock your vault on this iPhone instead of the master password."
-      }
+      },
+      "icon": "../../design/app-icon/pass1.icon"
     },
     "android": {
       "adaptiveIcon": {
