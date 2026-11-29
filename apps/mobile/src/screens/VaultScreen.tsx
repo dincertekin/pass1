@@ -63,12 +63,14 @@ function SectionPicker({ section, onChange }: { section: Section; onChange: (sec
   );
 }
 
-export function VaultScreen({ entries, health, error, offline, refreshing, onRefresh, onOpen, onNew, onSettings, onLock }: {
+export function VaultScreen({ entries, health, error, offline, pendingCount, refreshing, onRefresh, onOpen, onNew, onSettings, onLock }: {
   entries: VaultEntry[] | null;
   health: Map<string, ItemHealth>;
   error: string | null;
   /** The server couldn't be reached, so the list is the copy on this phone. */
   offline: boolean;
+  /** Changes made here that haven't reached the server yet. */
+  pendingCount: number;
   refreshing: boolean;
   onRefresh: () => void;
   onOpen: (entry: VaultEntry) => void;
@@ -115,6 +117,7 @@ export function VaultScreen({ entries, health, error, offline, refreshing, onRef
       <SectionPicker section={section} onChange={setSection} />
       {error ? <View style={styles.error}><Notice>{error}</Notice></View> : null}
       {offline && !error ? <View style={styles.error}><Notice tone="warning">{t("mobile.offline")}</Notice></View> : null}
+      {pendingCount > 0 ? <View style={styles.error}><Notice tone="warning">{t("mobile.pendingChanges", { count: pendingCount })}</Notice></View> : null}
       <FlatList
         data={visible}
         keyExtractor={(entry) => entry.id}
