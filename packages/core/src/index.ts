@@ -12,3 +12,4 @@ export { PLAN_FEATURES } from "./plan-features";
 export { itemFromForm, type ItemFields } from "./item-form";
 export { createStrengthChecker, loadStrengthChecker, MIN_MASTER_PASSWORD_SCORE, type PasswordStrength, type StrengthChecker, type ZxcvbnModules } from "./password-strength";
 export { generatorSettingsShape, parseGeneratorSettings, type GeneratorSettings } from "./generator-settings";
+export { describeUserAgent, isPhone } from "./user-agent";

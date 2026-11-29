@@ -1,10 +1,13 @@
-import { t } from "../lib/i18n";
+// Telling devices apart in the Devices list, on the web and the phone.
+
+import type { Translate } from "./i18n/translate";
 
 /**
  * "Chrome on macOS" from a User-Agent string, for the Devices list. Deliberately simple:
  * it only has to help someone recognize their own devices.
+ * Input: a User-Agent (or null) and the app's translator. Output: e.g. "Chrome on macOS".
  */
-export function describeUserAgent(ua: string | null): string {
+export function describeUserAgent(ua: string | null, t: Translate): string {
   if (!ua) return t("devices.unknownDevice");
 
   const browser =
