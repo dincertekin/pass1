@@ -16,3 +16,6 @@ backups/
 # The desktop app's packaging output
 apps/desktop/out/
 apps/desktop/build/
+
+# Swift package build output (apps/mobile/autofill)
+.build/

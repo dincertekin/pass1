@@ -1,0 +1,90 @@
+{
+  "format": 1,
+  "account": {
+    "user": {
+      "id": "00000000-0000-4000-8000-0000000000aa",
+      "email": "ada@example.com",
+      "plan": "free"
+    },
+    "kdfSalt": "Poj29N8GhRV/VdEHW9IAOg==",
+    "kdfParams": {
+      "memoryKiB": 1024,
+      "iterations": 1,
+      "parallelism": 1
+    },
+    "wrappedVaultKey": {
+      "v": 1,
+      "iv": "Rq4Ms6yvf0yiQihu",
+      "ciphertext": "1UdOdvdCuh7LCXL+PJ4emcggBHpUsKiEq4Q+VWr7oJeooaHhejnjkl/JXPQSRLIC"
+    }
+  },
+  "version": 4,
+  "rows": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "revision": 1,
+      "createdAt": 0,
+      "updatedAt": 0,
+      "deletedAt": null,
+      "data": {
+        "v": 1,
+        "iv": "2VItkTTPXQnscF3l",
+        "ciphertext": "LtZUB73jk63Ghma8ao5CxpR2d5Jr5s/B6KktU5nebjzsvKkbL4atBBlzHGlUr4RiJRiM36p4OTmqN22ZYLMa436gGxfj9tnTC9uxg9Akwi1hpOTa77+qu+UZT6bfS2k6S/fJIj0BSAbpDyirLOKzeIVxqhVpsjWHHc9OH7Os6RtLWIPPf6FoJN5tI9AXsf7oGdGT9X2+YGJZ+lBQf0aNTqx0grMYIOJ6RJmPkqcO2QKPjVqW8lWKXl1p+E+olve8zD1olBmYQY1+fvjvR1XCtoAuw1QIn5Bcr9+P03TVUUTBapZp0tSkhokr8i0/fjdBLVa0uGJjbxjK8KXxKakAIGBYHgjNDz5lrsFn4kC8/bI="
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "revision": 1,
+      "createdAt": 0,
+      "updatedAt": 0,
+      "deletedAt": null,
+      "data": {
+        "v": 1,
+        "iv": "lN4r7AWkkzhVkucp",
+        "ciphertext": "k0Mwohzdyo6dF96JD3tfGU8bhXS14p8CFnan9mxOtOs0iy1nSmRRrgTTGPZhh3nvVvqWIWXxpgyoU9Jp96CuTlQN30dHWlsYaQ9FGQst1edxE9TMdC7R6IRjwam1A76M6TD6jfGLOQEql0xYmzeCa/kgdnrb5wlu0m31lgI4ADhvn1iyENC2iyrDj+j9CyX0CvqaG42NRoGAxE92/ag9ddmZEjXq+5O9whM/Gpyw1gz5RqyF8kHTKff1Xlkmkvm9yiRL6OkAV60txey0TyCYnQ0UzB9DQOF8nbxYzKsh7zta86CNry3l/zaKoSYw686d3sUi6DMEzGWhJ/7i7x8c/Lz+34hKNnDA1K1vh00pV1A="
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "revision": 1,
+      "createdAt": 0,
+      "updatedAt": 0,
+      "deletedAt": 5,
+      "data": {
+        "v": 1,
+        "iv": "ePrM/kn9KsmC1phl",
+        "ciphertext": "G+1urhhlZbV2ANyfVfDqBkr07grjbEjUa6VE9ijHStHqj37aYUIcSqLmiTZo1WiUUSAOtvpemOuARgG3vgiFGTtOUo74nr0R9DyCHm6YMud9Tg3dM6v9nQm4v2KJxzJsBJHh74FoxQDI8NIzRdgwxwHwPn+L0rEPD01f58gfIMeeH+BvU0xHMBR8TsG6RBV3Qty9XB8YmXtsuqtNE7g33MgplWDI5q/DcICPKQxWeK2NszR63VjMosoJgGhG8v+94bkAo4R9QSVP4PO3/51E4QEm7Ozk+2zYk2tlN6WxiGJkg5XEZkipCX30ZOsinbPuFbogoFhUj5FC1SMomKKEsAC/GDBJNeGLpNEKDEZYcl8="
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "revision": 1,
+      "createdAt": 0,
+      "updatedAt": 0,
+      "deletedAt": null,
+      "data": {
+        "v": 1,
+        "iv": "2VItkTTPXQnscF3l",
+        "ciphertext": "LtZUB73jk63Ghma8ao5CxpR2d5Jr5s/B6KktU5nebjzsvKkbL4atBBlzHGlUr4RiJRiM36p4OTmqN22ZYLMa436gGxfj9tnTC9uxg9Akwi1hpOTa77+qu+UZT6bfS2k6S/fJIj0BSAbpDyirLOKzeIVxqhVpsjWHHc9OH7Os6RtLWIPPf6FoJN5tI9AXsf7oGdGT9X2+YGJZ+lBQf0aNTqx0grMYIOJ6RJmPkqcO2QKPjVqW8lWKXl1p+E+olve8zD1olBmYQY1+fvjvR1XCtoAuw1QIn5Bcr9+P03TVUUTBapZp0tSkhokr8i0/fjdBLVa0uGJjbxjK8KXxKakAIGBYHgjNDz5lrsFn4kC8/bI="
+      }
+    }
+  ],
+  "pending": [
+    {
+      "kind": "save",
+      "id": "00000000-0000-4000-8000-000000000005",
+      "baseRevision": null,
+      "savedAt": 9,
+      "data": {
+        "v": 1,
+        "iv": "U+dCk0qjJmGd4JhV",
+        "ciphertext": "YyC3r3rX48H8jAngwgwxyqp8NFpoxC9k7dTMLsn/qr6UEJ80ZVZXS2Hv5l24gwXppqsCwflQRk3HYS03/bJSQ1T1RxcPIjRpUGrrNuWWdbi9N+zzEmxLkZk8Ft5IqS4/dhPxclMRWLplJaTmqtxBk1kfr4E+XtufU70UVomLjYz2FPtzCuXdRnt1N/8eya0ZafU2iysqJx2pzy+zKczCxqU08scNiN27y469WZfCtwJrKhhB8qikXilYquNFEFwOS7MNFBt9Vo6ptCaY+Q/JKMnX38AR/YbtlyqvgPN4URicMOhAGhW/x0hvEIoaP8HwsD7Ruq5/nBO1vN5BmUaiPBJDb/SZn99YMqIHH8EusPM="
+      }
+    },
+    {
+      "kind": "trash",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "savedAt": 10
+    }
+  ]
+}
