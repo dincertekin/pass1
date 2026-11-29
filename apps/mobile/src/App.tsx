@@ -15,7 +15,7 @@ import { BIOMETRIC_LABELS, SettingsScreen } from "./screens/SettingsScreen";
 import { LoginScreen, UnlockScreen, type BiometricOption } from "./screens/AuthScreen";
 import { VaultScreen } from "./screens/VaultScreen";
 import { createAppSession } from "./session/app-session";
-import { deleteForever, loadVault, lock, logIn, logOut, restoreItem, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps, type SessionState } from "./session/session";
+import { changeMasterPassword, deleteForever, listDevices, loadVault, logOutDevice, logOutOtherDevices, lock, logIn, logOut, restoreItem, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps, type SessionState } from "./session/session";
 import { Button, Notice } from "./ui/controls";
 import { useColors } from "./ui/theme";
 import { useVaultHealth } from "./vault/use-vault-health";
@@ -68,7 +68,15 @@ function Message({ text, action }: { text: string; action?: { label: string; onP
   );
 }
 
-function Vault({ deps, account, vaultKey, onLock, onLogOut }: { deps: SessionDeps; account: Account; vaultKey: string; onLock: () => void; onLogOut: () => void }) {
+function Vault({ deps, account, vaultKey, onAccountChanged, onLock, onLogOut }: {
+  deps: SessionDeps;
+  account: Account;
+  vaultKey: string;
+  /** After a master password change: the account's new key material. */
+  onAccountChanged: (account: Account) => void;
+  onLock: () => void;
+  onLogOut: () => void;
+}) {
   const [entries, setEntries] = useState<VaultEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
@@ -78,6 +86,10 @@ function Vault({ deps, account, vaultKey, onLock, onLogOut }: { deps: SessionDep
   const [editing, setEditing] = useState<VaultEntry | "new" | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const health = useVaultHealth(entries ?? NO_ENTRIES);
+  const devicesActions = useMemo(
+    () => ({ load: () => listDevices(deps), logOut: (id: string) => logOutDevice(deps, id), logOutOthers: () => logOutOtherDevices(deps) }),
+    [deps],
+  );
 
   /** Puts a saved or trashed entry into the list, replacing its old version. */
   function remember(saved: VaultEntry) {
@@ -116,6 +128,9 @@ function Vault({ deps, account, vaultKey, onLock, onLogOut }: { deps: SessionDep
   if (settingsOpen) {
     return (
       <SettingsScreen
+        email={account.user.email}
+        onChangePassword={async (current, next) => onAccountChanged(await changeMasterPassword(deps, account, current, next))}
+        devices={devicesActions}
         biometricKind={deps.biometrics.kind()}
         biometricOn={deps.biometrics.isOn()}
         onBiometricChange={async (on) => (on ? deps.biometrics.turnOn(vaultKey) : deps.biometrics.turnOff())}
@@ -216,6 +231,7 @@ function Pass1({ serverUrl }: { serverUrl: string }) {
           deps={deps}
           account={screen.account}
           vaultKey={screen.vaultKey}
+          onAccountChanged={(account) => setScreen({ ...screen, account })}
           onLock={() => {
             // Pressing Lock clears a copied password at once. Leaving the app doesn't (see clipboard.ts).
             void clipboard.clearNow();

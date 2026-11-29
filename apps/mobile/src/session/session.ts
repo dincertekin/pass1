@@ -9,9 +9,9 @@
 // while the server is down. Saving still needs the server.
 // TODO: saving offline, queued until the server is back. Revisions already catch conflicts.
 
-import { DecryptionError, type VaultCrypto, type VaultItem } from "@pass1/crypto";
+import { DecryptionError, DEFAULT_KDF_PARAMS, type VaultCrypto, type VaultItem } from "@pass1/crypto";
 import { ApiRequestError, fetchChangesSince, type ApiClient, type VaultEntry } from "@pass1/core";
-import { storedSize, type AccountResponse, type VaultItemResponse } from "@pass1/shared";
+import { storedSize, type AccountResponse, type SessionInfo, type VaultItemResponse } from "@pass1/shared";
 import { applyChanges, readAnyCache, readCache, writeCache, type CacheStore } from "./vault-cache";
 
 /** Where the session token lives: the Keychain in the app, memory in tests. */
@@ -195,6 +195,44 @@ export async function deleteForever<Key>(deps: SessionDeps<Key>, account: Accoun
   const cached = await readCache(deps.cache, account.user.id);
   if (!cached) return;
   await writeCache(deps.cache, { ...cached, rows: applyChanges(cached.rows, { items: [], deletedIds: [entry.id], replacesAll: false }) });
+}
+
+/**
+ * Changes the master password. Input: the account, its vault key, the current and the new password.
+ * Output: the account with its new key material. The vault key stays the same, so no item is
+ * re-encrypted and Face ID keeps working; only the key's encrypted copy changes. The server logs
+ * out every other device. A wrong current password throws DecryptionError before anything is sent.
+ */
+export async function changeMasterPassword<Key>(deps: SessionDeps<Key>, account: Account, currentPassword: string, newPassword: string): Promise<Account> {
+  const current = await deps.vault.deriveKeys(currentPassword, account.kdfSalt, account.kdfParams);
+  const newKdfSalt = deps.vault.generateSalt();
+  const next = await deps.vault.deriveKeys(newPassword, newKdfSalt, DEFAULT_KDF_PARAMS);
+  const newWrappedVaultKey = await deps.vault.rewrapVaultKey(current.encryptionKey, account.wrappedVaultKey, next.encryptionKey);
+  // Check the new copy opens before replacing the old one on the server.
+  await deps.vault.unwrapVaultKey(next.encryptionKey, newWrappedVaultKey);
+
+  const updated = withoutToken(
+    await deps.api.changePassword({ currentAuthKey: current.authKey, newAuthKey: next.authKey, newKdfSalt, newKdfParams: DEFAULT_KDF_PARAMS, newWrappedVaultKey }),
+  );
+  // Otherwise the old password would still unlock the offline copy on this phone.
+  const cached = await readCache(deps.cache, account.user.id);
+  if (cached) await writeCache(deps.cache, { ...cached, account: updated });
+  return updated;
+}
+
+/** Everywhere this account is logged in. Output: one entry per session, this phone's marked `current`. */
+export async function listDevices<Key>(deps: SessionDeps<Key>): Promise<SessionInfo[]> {
+  return (await deps.api.listSessions()).sessions;
+}
+
+/** Logs one other device out. */
+export async function logOutDevice<Key>(deps: SessionDeps<Key>, sessionId: string): Promise<void> {
+  await deps.api.revokeSession(sessionId);
+}
+
+/** Logs out every device except this phone. */
+export async function logOutOtherDevices<Key>(deps: SessionDeps<Key>): Promise<void> {
+  await deps.api.revokeOtherSessions();
 }
 
 /** True when a save was refused because the item changed on another device. */
