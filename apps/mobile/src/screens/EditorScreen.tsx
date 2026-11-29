@@ -4,7 +4,7 @@ import { useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { errorMessage } from "../error-message";
 import { t } from "../i18n";
-import { isConflict } from "../session/session";
+import { isConflict } from "../session/vault-sync";
 import { Button, Field, Notice } from "../ui/controls";
 import { useColors } from "../ui/theme";
 import { GeneratorPanel } from "./GeneratorPanel";

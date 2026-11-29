@@ -2,7 +2,8 @@ import { ApiRequestError, type ApiClient } from "@pass1/core";
 import { createVaultCrypto, webCryptoProvider } from "@pass1/crypto";
 import { KDF_LIMITS } from "@pass1/shared";
 import { beforeEach, describe, expect, it } from "vitest";
-import { changeMasterPassword, deleteForever, isConflict, listDevices, logOutDevice, logOutOtherDevices, isWrongPassword, loadVault, restoreItem, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps } from "./session";
+import { changeMasterPassword, isWrongPassword, listDevices, lock, logIn, logOut, logOutDevice, logOutOtherDevices, restoreSession, unlock, unlockWithBiometrics, type Account, type SessionDeps } from "./session";
+import { deleteForever, isConflict, loadVault, restoreItem, saveItem, trashItem } from "./vault-sync";
 
 // The phone's session logic, on Node: the browser's crypto provider (which passes the same
 // conformance checks as the phone's) and a fake server that keeps one account and its items.
@@ -11,6 +12,8 @@ import { changeMasterPassword, deleteForever, isConflict, listDevices, logOutDev
 const vault = createVaultCrypto(webCryptoProvider);
 const EMAIL = "ada@example.com";
 const PASSWORD = "orbit lantern quiet harbor 47";
+// A fixed clock, so times saved with offline changes are known.
+const NOW_MS = 1_800_000_000_000;
 const FAST_KDF = { memoryKiB: 1024, iterations: 1, parallelism: 1 };
 // The cache only accepts an account the server would accept, so tests of it need real settings.
 const MINIMUM_REAL_KDF = { memoryKiB: KDF_LIMITS.memoryKiB.min, iterations: KDF_LIMITS.iterations.min, parallelism: 1 };
@@ -35,6 +38,8 @@ async function makeServer(kdfParams = FAST_KDF) {
     deletedForever: [] as { id: string; version: number }[],
     /** Every `since` a sync asked with, to check that syncs fetch only changes. */
     sinceAsked: [] as number[],
+    /** Refuses new items, as when the plan's item limit is reached. */
+    planFull: false,
   };
   /** Records a change to an item the way the server's vault_version does. */
   const touch = (id: string) => state.changedAt.set(id, ++state.version);
@@ -96,6 +101,8 @@ async function makeServer(kdfParams = FAST_KDF) {
     },
     createItem: async ({ id, data }: { id: string; data: typeof item.data }) => {
       online();
+      if (state.planFull) throw new ApiRequestError(403, "PLAN_LIMIT_REACHED", "Your plan is full.");
+      if (state.items.some((row) => row.id === id)) throw new ApiRequestError(409, "CONFLICT", "An item with this ID already exists.");
       const row = { id, revision: 1, createdAt: 1, updatedAt: 1, deletedAt: null, data };
       state.items.push(row);
       touch(id);
@@ -104,6 +111,7 @@ async function makeServer(kdfParams = FAST_KDF) {
     updateItem: async (id: string, { data, revision }: { data: typeof item.data; revision: number }) => {
       online();
       const index = state.items.findIndex((row) => row.id === id);
+      if (index === -1) throw new ApiRequestError(404, "NOT_FOUND", "Item not found.");
       if (state.items[index]!.revision !== revision) throw new ApiRequestError(409, "CONFLICT", "This item was changed somewhere else.");
       state.items[index] = { ...state.items[index]!, data, revision: revision + 1, updatedAt: 2 };
       touch(id);
@@ -159,6 +167,8 @@ beforeEach(async () => {
     forgetKeys: () => void keysForgotten++,
     deviceName: "Ada's iPhone",
     cache: { read: async () => cacheText, write: async (text) => void (cacheText = text) },
+    now: () => NOW_MS,
+    copyName: (name) => `${name} (from this phone)`,
     biometrics: {
       kind: () => "faceID",
       isOn: () => enclave.copy !== null,
@@ -271,13 +281,13 @@ describe("Adding and editing items on the phone", () => {
   it("moves an item to the trash", async () => {
     const session = await unlocked();
     const [entry] = await entriesOf(session);
-    expect((await trashItem(deps, session.account, entry!)).deletedAt).not.toBeNull();
+    expect((await trashItem(deps, session.account, session.vaultKey, entry!)).deletedAt).not.toBeNull();
   });
 
   it("restores an item from the trash", async () => {
     const session = await unlocked();
-    const trashed = await trashItem(deps, session.account, (await entriesOf(session))[0]!);
-    expect((await restoreItem(deps, session.account, trashed)).deletedAt).toBeNull();
+    const trashed = await trashItem(deps, session.account, session.vaultKey, (await entriesOf(session))[0]!);
+    expect((await restoreItem(deps, session.account, session.vaultKey, trashed)).deletedAt).toBeNull();
     expect((await entriesOf(session))[0]!.deletedAt).toBeNull();
   });
 
@@ -488,5 +498,138 @@ describe("Opening the vault offline", () => {
     server.state.sessions.clear();
     expect((await restoreSession(deps)).status).toBe("loggedOut");
     expect(cacheText).toBeNull();
+  });
+});
+
+describe("Changing the vault offline", () => {
+  beforeEach(async () => {
+    server = await makeServer(MINIMUM_REAL_KDF);
+    deps.api = server.api;
+  });
+
+  /** Logs in, syncs once, then loses the network. */
+  async function offlineAfterSync() {
+    const session = await logIn(deps, EMAIL, PASSWORD);
+    if (session.status !== "unlocked") throw new Error("not unlocked");
+    await loadVault(deps, session.account, session.vaultKey);
+    server.state.reachable = false;
+    return { account: session.account, vaultKey: session.vaultKey };
+  }
+
+  const load = async ({ account, vaultKey }: { account: Account; vaultKey: CryptoKey }) => loadVault(deps, account, vaultKey);
+  const serverPasswords = async (vaultKey: CryptoKey) =>
+    Promise.all(server.state.items.map(async (row) => (await vault.decryptItem(vaultKey, row.id, row.data))));
+
+  it("keeps an edit made offline, shows it at once, and sends it when the server is back", async () => {
+    const session = await offlineAfterSync();
+    const [entry] = (await load(session)).entries;
+    const saved = await saveItem(deps, session.account, session.vaultKey, entry!, { ...entry!.item!, password: "edited-offline" });
+    expect(saved.item?.password).toBe("edited-offline");
+
+    const offline = await load(session);
+    expect(offline).toMatchObject({ offline: true, pendingCount: 1 });
+    expect(offline.entries[0]!.item?.password).toBe("edited-offline");
+
+    server.state.reachable = true;
+    expect(await load(session)).toMatchObject({ offline: false, pendingCount: 0 });
+    expect((await serverPasswords(session.vaultKey)).map((item) => item.password)).toEqual(["edited-offline"]);
+  });
+
+  it("adds a new item offline and creates it on the server later", async () => {
+    const session = await offlineAfterSync();
+    await saveItem(deps, session.account, session.vaultKey, null, { name: "Bank", password: "made-offline" });
+    expect((await load(session)).entries.map((entry) => entry.item?.name).sort()).toEqual(["Bank", "GitHub"]);
+    server.state.reachable = true;
+    await load(session);
+    expect((await serverPasswords(session.vaultKey)).map((item) => item.name).sort()).toEqual(["Bank", "GitHub"]);
+  });
+
+  it("sends two offline edits of one item as one, so they don't conflict with each other", async () => {
+    const session = await offlineAfterSync();
+    const [entry] = (await load(session)).entries;
+    const first = await saveItem(deps, session.account, session.vaultKey, entry!, { ...entry!.item!, password: "first" });
+    await saveItem(deps, session.account, session.vaultKey, first, { ...first.item!, password: "second" });
+    expect((await load(session)).pendingCount).toBe(1);
+
+    server.state.reachable = true;
+    await load(session);
+    expect(server.state.items).toHaveLength(1);
+    expect(server.state.items[0]!.revision).toBe(2);
+    expect((await serverPasswords(session.vaultKey))[0]!.password).toBe("second");
+  });
+
+  it("keeps both versions when another device changed the item meanwhile", async () => {
+    const session = await offlineAfterSync();
+    const [entry] = (await load(session)).entries;
+    await saveItem(deps, session.account, session.vaultKey, entry!, { ...entry!.item!, password: "from-the-phone" });
+    server.state.reachable = true;
+    // Another device edits the same item first.
+    await server.api.updateItem(entry!.id, { data: await vault.encryptItem(session.vaultKey, entry!.id, { name: "GitHub", password: "from-the-laptop" }), revision: 1 });
+
+    const { entries, pendingCount } = await load(session);
+    expect(pendingCount).toBe(0);
+    const byName = Object.fromEntries(entries.map((shown) => [shown.item!.name, shown.item!.password]));
+    expect(byName).toEqual({ GitHub: "from-the-laptop", "GitHub (from this phone)": "from-the-phone" });
+  });
+
+  it("doesn't send a change twice when it arrived but the answer was lost", async () => {
+    const session = await offlineAfterSync();
+    const [entry] = (await load(session)).entries;
+    await saveItem(deps, session.account, session.vaultKey, entry!, { ...entry!.item!, password: "sent-once" });
+    server.state.reachable = true;
+    // The queued ciphertext reached the server, but the phone never heard back.
+    const queued = JSON.parse(cacheText!).pending[0];
+    await server.api.updateItem(entry!.id, { data: queued.data, revision: 1 });
+
+    const { entries, pendingCount } = await load(session);
+    expect(pendingCount).toBe(0);
+    expect(entries.map((shown) => shown.item?.password)).toEqual(["sent-once"]);
+  });
+
+  it("brings back an item edited offline that was deleted forever elsewhere", async () => {
+    const session = await offlineAfterSync();
+    const [entry] = (await load(session)).entries;
+    await saveItem(deps, session.account, session.vaultKey, entry!, { ...entry!.item!, password: "still-needed" });
+    server.state.reachable = true;
+    server.deleteForever(entry!.id);
+
+    const { entries } = await load(session);
+    expect(entries.map((shown) => [shown.item?.name, shown.item?.password])).toEqual([["GitHub", "still-needed"]]);
+  });
+
+  it("moves an item to the trash offline, and on the server later", async () => {
+    const session = await offlineAfterSync();
+    const [entry] = (await load(session)).entries;
+    expect((await trashItem(deps, session.account, session.vaultKey, entry!)).deletedAt).not.toBeNull();
+    server.state.reachable = true;
+    await load(session);
+    expect(server.state.items[0]!.deletedAt).not.toBeNull();
+  });
+
+  it("keeps a change the server refuses waiting, and says why", async () => {
+    const session = await offlineAfterSync();
+    await saveItem(deps, session.account, session.vaultKey, null, { name: "Bank", password: "p" });
+    server.state.reachable = true;
+    server.state.planFull = true;
+
+    const refused = await load(session);
+    expect(refused.pendingCount).toBe(1);
+    expect(refused.sendError).toBeInstanceOf(ApiRequestError);
+    expect(refused.entries.map((shown) => shown.item?.name).sort()).toEqual(["Bank", "GitHub"]);
+
+    server.state.planFull = false;
+    expect((await load(session)).pendingCount).toBe(0);
+  });
+
+  it("sends a change made back online after the ones still waiting, in order", async () => {
+    const session = await offlineAfterSync();
+    const [entry] = (await load(session)).entries;
+    await saveItem(deps, session.account, session.vaultKey, entry!, { ...entry!.item!, password: "edited-offline" });
+    server.state.reachable = true;
+    // No sync in between: this save finds the offline edit still waiting, so it queues behind it.
+    await saveItem(deps, session.account, session.vaultKey, null, { name: "Bank", password: "added-online" });
+
+    expect((await serverPasswords(session.vaultKey)).map((item) => item.password).sort()).toEqual(["added-online", "edited-offline"]);
+    expect((await load(session)).pendingCount).toBe(0);
   });
 });

@@ -8,6 +8,7 @@
 
 import type { VaultChanges } from "@pass1/core";
 import { accountResponseSchema, vaultItemResponseSchema, type VaultItemResponse } from "@pass1/shared";
+import { parsePendingChanges, type PendingChange } from "./offline-queue";
 import type { Account } from "./session";
 
 /** Bump when the shape below changes; an older file is then ignored and the vault synced again. */
@@ -25,6 +26,8 @@ export interface VaultCache {
   /** The vault version these rows are up to date with: the next sync asks for changes after it. */
   version: number;
   rows: VaultItemResponse[];
+  /** Changes made here while the server couldn't be reached, oldest first (offline-queue.ts). */
+  pending: PendingChange[];
 }
 
 const rowsSchema = vaultItemResponseSchema.array();
@@ -35,7 +38,7 @@ const rowsSchema = vaultItemResponseSchema.array();
  * it belongs to someone else, it's from an older app version, or it doesn't pass the schemas.
  */
 export async function readCache(store: CacheStore, userId: string): Promise<VaultCache | null> {
-  let parsed: { format?: unknown; account?: unknown; version?: unknown; rows?: unknown };
+  let parsed: { format?: unknown; account?: unknown; version?: unknown; rows?: unknown; pending?: unknown };
   try {
     const text = await store.read();
     if (text === null) return null;
@@ -46,11 +49,12 @@ export async function readCache(store: CacheStore, userId: string): Promise<Vaul
   if (parsed.format !== CACHE_FORMAT) return null;
   const account = accountResponseSchema.safeParse(parsed.account);
   const rows = rowsSchema.safeParse(parsed.rows);
+  const pending = parsePendingChanges(parsed.pending);
   const version = parsed.version;
-  if (!account.success || !rows.success || !Number.isSafeInteger(version) || (version as number) < 0) return null;
+  if (!account.success || !rows.success || !pending || !Number.isSafeInteger(version) || (version as number) < 0) return null;
   if (account.data.user.id !== userId) return null;
   const { sessionToken: _token, ...withoutToken } = account.data;
-  return { account: withoutToken, version: version as number, rows: rows.data };
+  return { account: withoutToken, version: version as number, rows: rows.data, pending };
 }
 
 /** Reads the cache whoever it belongs to. Used at app start, before the account is known. */

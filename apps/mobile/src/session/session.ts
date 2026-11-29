@@ -6,13 +6,13 @@
 // and locking drops the vault key from native memory.
 //
 // The encrypted vault is kept on the phone (vault-cache.ts), so it opens and unlocks offline or
-// while the server is down. Saving still needs the server.
-// TODO: saving offline, queued until the server is back. Revisions already catch conflicts.
+// while the server is down. Reading and changing items is in vault-sync.ts.
 
-import { DecryptionError, DEFAULT_KDF_PARAMS, type VaultCrypto, type VaultItem } from "@pass1/crypto";
-import { ApiRequestError, fetchChangesSince, type ApiClient, type VaultEntry } from "@pass1/core";
-import { storedSize, type AccountResponse, type SessionInfo, type VaultItemResponse } from "@pass1/shared";
-import { applyChanges, readAnyCache, readCache, writeCache, type CacheStore } from "./vault-cache";
+import { DecryptionError, DEFAULT_KDF_PARAMS, type VaultCrypto } from "@pass1/crypto";
+import { ApiRequestError, type ApiClient } from "@pass1/core";
+import type { AccountResponse, SessionInfo } from "@pass1/shared";
+import { readAnyCache, readCache, writeCache, type CacheStore } from "./vault-cache";
+import { isUnreachable } from "./vault-sync";
 
 /** Where the session token lives: the Keychain in the app, memory in tests. */
 export interface TokenStore {
@@ -45,6 +45,10 @@ export interface SessionDeps<Key = string> {
   biometrics: Biometrics<Key>;
   /** The encrypted vault on this phone, for opening it offline. */
   cache: CacheStore;
+  /** The time in milliseconds, like Date.now(). Passed in so tests can pin it. */
+  now(): number;
+  /** The name for an offline edit kept as a new item, e.g. "GitHub (from this phone)". */
+  copyName(name: string): string;
 }
 
 /** What the server says about the account, without the token (that stays in the Keychain). */
@@ -54,12 +58,6 @@ export type SessionState<Key = string> =
   | { status: "loggedOut" }
   | { status: "locked"; account: Account }
   | { status: "unlocked"; account: Account; vaultKey: Key };
-
-/** The vault as this phone last saw it, and whether the server could be reached. */
-export interface LoadedVault {
-  entries: VaultEntry[];
-  offline: boolean;
-}
 
 /**
  * At app start: is there a session? Output: logged out, or locked (the master password unlocks).
@@ -136,68 +134,6 @@ export async function logOut<Key>(deps: SessionDeps<Key>): Promise<SessionState<
 }
 
 /**
- * Brings the cached vault up to date and decrypts it.
- * Input: the account and its vault key. Output: every item, decrypted (sorted later by the
- * screen), and whether the server was unreachable, in which case the cached copy is shown.
- * Only changes since the last sync are fetched. Throws when offline with nothing cached.
- */
-export async function loadVault<Key>(deps: SessionDeps<Key>, account: Account, vaultKey: Key): Promise<LoadedVault> {
-  const cached = await readCache(deps.cache, account.user.id);
-  let rows = cached?.rows ?? [];
-  try {
-    const changes = await fetchChangesSince(deps.api, cached?.version ?? 0);
-    rows = applyChanges(rows, changes);
-    await writeCache(deps.cache, { account, version: changes.version, rows });
-  } catch (error) {
-    if (!cached || !isUnreachable(error)) throw error;
-    return { entries: await decryptRows(deps.vault, vaultKey, rows), offline: true };
-  }
-  return { entries: await decryptRows(deps.vault, vaultKey, rows), offline: false };
-}
-
-/**
- * Saves an item: a new one when `existing` is null, otherwise an edit of it.
- * Input: the vault key and the item. Output: the saved entry, as the server now has it.
- * An edit names the revision it's based on; if another device changed the item since, the
- * server refuses with CONFLICT (see isConflict) instead of overwriting the newer version.
- */
-export async function saveItem<Key>(deps: SessionDeps<Key>, account: Account, vaultKey: Key, existing: VaultEntry | null, item: VaultItem): Promise<VaultEntry> {
-  let row: VaultItemResponse;
-  if (existing) {
-    const data = await deps.vault.encryptItem(vaultKey, existing.id, item);
-    row = await deps.api.updateItem(existing.id, { data, revision: existing.revision });
-  } else {
-    // Made here, before encrypting, because the ID is bound into the ciphertext.
-    const id = deps.vault.newItemId();
-    row = await deps.api.createItem({ id, data: await deps.vault.encryptItem(vaultKey, id, item) });
-  }
-  await cacheRow(deps, account, row);
-  return toEntry(row, item);
-}
-
-/** Moves an item to the trash. Output: the entry as it now is. */
-export async function trashItem<Key>(deps: SessionDeps<Key>, account: Account, entry: VaultEntry): Promise<VaultEntry> {
-  const row = await deps.api.trashItem(entry.id);
-  await cacheRow(deps, account, row);
-  return toEntry(row, entry.item);
-}
-
-/** Takes an item out of the trash. Output: the entry as it now is. */
-export async function restoreItem<Key>(deps: SessionDeps<Key>, account: Account, entry: VaultEntry): Promise<VaultEntry> {
-  const row = await deps.api.restoreItem(entry.id);
-  await cacheRow(deps, account, row);
-  return toEntry(row, entry.item);
-}
-
-/** Deletes an item from the server and this phone, on every device. It can't be undone. */
-export async function deleteForever<Key>(deps: SessionDeps<Key>, account: Account, entry: VaultEntry): Promise<void> {
-  await deps.api.deleteItem(entry.id);
-  const cached = await readCache(deps.cache, account.user.id);
-  if (!cached) return;
-  await writeCache(deps.cache, { ...cached, rows: applyChanges(cached.rows, { items: [], deletedIds: [entry.id], replacesAll: false }) });
-}
-
-/**
  * Changes the master password. Input: the account, its vault key, the current and the new password.
  * Output: the account with its new key material. The vault key stays the same, so no item is
  * re-encrypted and Face ID keeps working; only the key's encrypted copy changes. The server logs
@@ -235,32 +171,9 @@ export async function logOutOtherDevices<Key>(deps: SessionDeps<Key>): Promise<v
   await deps.api.revokeOtherSessions();
 }
 
-/** True when a save was refused because the item changed on another device. */
-export function isConflict(error: unknown): boolean {
-  return error instanceof ApiRequestError && error.code === "CONFLICT";
-}
-
 /** True when an error means the master password was wrong. */
 export function isWrongPassword(error: unknown): boolean {
   return error instanceof DecryptionError;
-}
-
-/**
- * True when the server couldn't answer: no network (status 0) or the server is down (5xx).
- * Those fall back to the cache. Anything else, like a refused session, must not.
- */
-function isUnreachable(error: unknown): boolean {
-  return error instanceof ApiRequestError && (error.status === 0 || error.status >= 500);
-}
-
-/**
- * Puts a saved row into the cache, so it shows offline before the next sync.
- * The sync position stays: the next sync still fetches everything after it, this row included.
- */
-async function cacheRow<Key>(deps: SessionDeps<Key>, account: Account, row: VaultItemResponse) {
-  const cached = await readCache(deps.cache, account.user.id);
-  if (!cached) return;
-  await writeCache(deps.cache, { ...cached, rows: applyChanges(cached.rows, { items: [row], deletedIds: [], replacesAll: false }) });
 }
 
 async function forgetToken<Key>(deps: SessionDeps<Key>) {
@@ -271,21 +184,4 @@ async function forgetToken<Key>(deps: SessionDeps<Key>) {
 function withoutToken(response: AccountResponse): Account {
   const { sessionToken: _token, ...account } = response;
   return account;
-}
-
-function toEntry(row: VaultItemResponse, item: VaultItem | null): VaultEntry {
-  return { id: row.id, revision: row.revision, updatedAt: row.updatedAt, deletedAt: row.deletedAt, size: storedSize(row.data), item };
-}
-
-function decryptRows<Key>(vault: VaultCrypto<Key>, vaultKey: Key, rows: VaultItemResponse[]): Promise<VaultEntry[]> {
-  return Promise.all(rows.map((row) => decryptRow(vault, vaultKey, row)));
-}
-
-async function decryptRow<Key>(vault: VaultCrypto<Key>, vaultKey: Key, row: VaultItemResponse): Promise<VaultEntry> {
-  try {
-    return toEntry(row, await vault.decryptItem(vaultKey, row.id, row.data));
-  } catch {
-    // Corrupted or tampered with: shown as unreadable, never as someone else's data.
-    return toEntry(row, null);
-  }
 }

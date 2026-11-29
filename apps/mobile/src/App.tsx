@@ -2,7 +2,7 @@ import type { VaultEntry } from "@pass1/core";
 import { conformanceChecks } from "@pass1/crypto";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AppState, StyleSheet, Text, View } from "react-native";
+import { Alert, AppState, StyleSheet, Text, View } from "react-native";
 import { clipboard } from "./clipboard/app-clipboard";
 import { ClipboardNotice } from "./clipboard/ClipboardNotice";
 import { SERVER_URL } from "./config";
@@ -15,7 +15,8 @@ import { BIOMETRIC_LABELS, SettingsScreen } from "./screens/SettingsScreen";
 import { LoginScreen, UnlockScreen, type BiometricOption } from "./screens/AuthScreen";
 import { VaultScreen } from "./screens/VaultScreen";
 import { createAppSession } from "./session/app-session";
-import { changeMasterPassword, deleteForever, listDevices, loadVault, logOutDevice, logOutOtherDevices, lock, logIn, logOut, restoreItem, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps, type SessionState } from "./session/session";
+import { changeMasterPassword, listDevices, logOutDevice, logOutOtherDevices, lock, logIn, logOut, restoreSession, unlock, unlockWithBiometrics, type Account, type SessionDeps, type SessionState } from "./session/session";
+import { deleteForever, loadVault, pendingChangeCount, restoreItem, saveItem, trashItem } from "./session/vault-sync";
 import { Button, Notice } from "./ui/controls";
 import { useColors } from "./ui/theme";
 import { useVaultHealth } from "./vault/use-vault-health";
@@ -58,6 +59,18 @@ function biometricOption(deps: SessionDeps, account: Account, show: (screen: Scr
   };
 }
 
+/**
+ * Logging out deletes the offline copy, so changes still waiting there would be lost.
+ * Input: how many are waiting, and the log out itself. Asks first when any are waiting.
+ */
+function confirmLosingChanges(pendingCount: number, logOutNow: () => void) {
+  if (pendingCount === 0) return logOutNow();
+  Alert.alert(t("mobile.logOutPendingTitle"), t("mobile.logOutPendingMessage", { count: pendingCount }), [
+    { text: t("common.cancel"), style: "cancel" },
+    { text: t("common.logOut"), style: "destructive", onPress: logOutNow },
+  ]);
+}
+
 function Message({ text, action }: { text: string; action?: { label: string; onPress: () => void } }) {
   const color = useColors();
   return (
@@ -80,6 +93,7 @@ function Vault({ deps, account, vaultKey, onAccountChanged, onLock, onLogOut }: 
   const [entries, setEntries] = useState<VaultEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState<VaultEntry | null>(null);
   // "new" for a new item, an entry for editing it, null when not editing.
@@ -102,6 +116,7 @@ function Vault({ deps, account, vaultKey, onAccountChanged, onLock, onLogOut }: 
       (changed) => {
         if (changed) remember(changed);
         setOpen(closeAfter ? null : changed);
+        void countPending();
       },
       (caught) => {
         setError(errorMessage(caught));
@@ -110,13 +125,20 @@ function Vault({ deps, account, vaultKey, onAccountChanged, onLock, onLogOut }: 
     );
   }
 
+  /** After a change, which may have joined the queue or emptied it. */
+  async function countPending() {
+    setPendingCount(await pendingChangeCount(deps, account));
+  }
+
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
       const loaded = await loadVault(deps, account, vaultKey);
       setEntries(loaded.entries);
       setOffline(loaded.offline);
-      setError(null);
+      setPendingCount(loaded.pendingCount);
+      // A waiting change the server refused (a full plan, say) is shown; it stays queued.
+      setError(loaded.sendError ? errorMessage(loaded.sendError) : null);
     } catch (caught) {
       setError(errorMessage(caught));
     }
@@ -134,7 +156,7 @@ function Vault({ deps, account, vaultKey, onAccountChanged, onLock, onLogOut }: 
         biometricKind={deps.biometrics.kind()}
         biometricOn={deps.biometrics.isOn()}
         onBiometricChange={async (on) => (on ? deps.biometrics.turnOn(vaultKey) : deps.biometrics.turnOff())}
-        onLogOut={onLogOut}
+        onLogOut={() => confirmLosingChanges(pendingCount, onLogOut)}
         onBack={() => setSettingsOpen(false)}
       />
     );
@@ -150,6 +172,7 @@ function Vault({ deps, account, vaultKey, onAccountChanged, onLock, onLogOut }: 
           remember(saved);
           setEditing(null);
           setOpen(saved);
+          void countPending();
         }}
       />
     );
@@ -162,8 +185,8 @@ function Vault({ deps, account, vaultKey, onAccountChanged, onLock, onLogOut }: 
         onBack={() => setOpen(null)}
         onEdit={() => setEditing(open)}
         onFavorite={() => change(() => saveItem(deps, account, vaultKey, open, { ...open.item!, favorite: !open.item!.favorite }), false)}
-        onTrash={() => change(() => trashItem(deps, account, open), true)}
-        onRestore={() => change(() => restoreItem(deps, account, open), true)}
+        onTrash={() => change(() => trashItem(deps, account, vaultKey, open), true)}
+        onRestore={() => change(() => restoreItem(deps, account, vaultKey, open), true)}
         onDeleteForever={() =>
           change(async () => {
             await deleteForever(deps, account, open);
@@ -175,7 +198,7 @@ function Vault({ deps, account, vaultKey, onAccountChanged, onLock, onLogOut }: 
     );
   }
   return (
-    <VaultScreen entries={entries} health={health} error={error} offline={offline} refreshing={refreshing} onRefresh={() => void refresh()} onOpen={setOpen} onNew={() => setEditing("new")} onSettings={() => setSettingsOpen(true)} onLock={onLock} />
+    <VaultScreen entries={entries} health={health} error={error} offline={offline} pendingCount={pendingCount} refreshing={refreshing} onRefresh={() => void refresh()} onOpen={setOpen} onNew={() => setEditing("new")} onSettings={() => setSettingsOpen(true)} onLock={onLock} />
   );
 }
 
@@ -222,7 +245,9 @@ function Pass1({ serverUrl }: { serverUrl: string }) {
           cryptoReady={cryptoReady}
           biometric={biometricOption(deps, screen.account, setScreen)}
           onUnlock={async (password) => setScreen(await unlock(deps, screen.account, password))}
-          onLogOut={() => void logOut(deps).then(setScreen)}
+          onLogOut={() =>
+            void pendingChangeCount(deps, screen.account).then((count) => confirmLosingChanges(count, () => void logOut(deps).then(setScreen)))
+          }
         />
       );
     case "unlocked":
