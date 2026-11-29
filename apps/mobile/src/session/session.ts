@@ -1,0 +1,125 @@
+// Logging in, unlocking, locking and logging out on the phone. Plain TypeScript with every
+// dependency passed in (API, crypto, keychain), so session.test.ts can run it on Node.
+//
+// The phone signs in with a bearer token (apps/api/src/auth/sessions.ts), kept in the iOS
+// Keychain. Like the web, it keeps no keys at rest: unlocking always needs the master password,
+// and locking drops the vault key from native memory.
+
+import { DecryptionError, type VaultCrypto } from "@pass1/crypto";
+import { ApiRequestError, fetchChangesSince, type ApiClient, type VaultEntry } from "@pass1/core";
+import { storedSize, type AccountResponse, type VaultItemResponse } from "@pass1/shared";
+
+/** Where the session token lives: the Keychain in the app, memory in tests. */
+export interface TokenStore {
+  read(): Promise<string | null>;
+  write(token: string | null): Promise<void>;
+}
+
+/** `Key` is the crypto provider's key type: a native handle (string) in the app, CryptoKey in tests. */
+export interface SessionDeps<Key = string> {
+  api: ApiClient;
+  vault: VaultCrypto<Key>;
+  tokens: TokenStore;
+  /** Tells the API client which token to send (it can't wait for the Keychain on every request). */
+  useToken(token: string | null): void;
+  /** Drops every key from native memory (Pass1Crypto.forgetKeys). */
+  forgetKeys(): void;
+  /** Shown in Settings > Devices on the web, e.g. "Ada's iPhone". */
+  deviceName: string;
+}
+
+/** What the server says about the account, without the token (that stays in the Keychain). */
+export type Account = Omit<AccountResponse, "sessionToken">;
+
+export type SessionState<Key = string> =
+  | { status: "loggedOut" }
+  | { status: "locked"; account: Account }
+  | { status: "unlocked"; account: Account; vaultKey: Key };
+
+/**
+ * At app start: is there a session? Output: logged out, or locked (the master password unlocks).
+ * Throws ApiRequestError when the server can't be reached, so the screen can offer a retry.
+ */
+export async function restoreSession<Key>(deps: SessionDeps<Key>): Promise<SessionState<Key>> {
+  const token = await deps.tokens.read();
+  if (!token) return { status: "loggedOut" };
+  deps.useToken(token);
+  try {
+    return { status: "locked", account: withoutToken(await deps.api.me()) };
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.code === "UNAUTHENTICATED") {
+      await forgetToken(deps);
+      return { status: "loggedOut" };
+    }
+    throw error;
+  }
+}
+
+/**
+ * Logs in with email and master password. Output: the unlocked session.
+ * Throws ApiRequestError (wrong password, too many attempts, offline) for the screen to show.
+ */
+export async function logIn<Key>(deps: SessionDeps<Key>, email: string, masterPassword: string): Promise<SessionState<Key>> {
+  const { kdfSalt, kdfParams } = await deps.api.prelogin(email);
+  const { authKey, encryptionKey } = await deps.vault.deriveKeys(masterPassword, kdfSalt, kdfParams);
+  const response = await deps.api.login(email, authKey, { deviceName: deps.deviceName });
+  if (!response.sessionToken) throw new Error("The server didn't send a session token");
+  await deps.tokens.write(response.sessionToken);
+  deps.useToken(response.sessionToken);
+  const account = withoutToken(response);
+  return { status: "unlocked", account, vaultKey: await deps.vault.unwrapVaultKey(encryptionKey, account.wrappedVaultKey) };
+}
+
+/**
+ * Unlocks on this device, without the server: the master password either decrypts the vault key
+ * or it doesn't. Throws DecryptionError for a wrong password.
+ */
+export async function unlock<Key>(deps: SessionDeps<Key>, account: Account, masterPassword: string): Promise<SessionState<Key>> {
+  const { encryptionKey } = await deps.vault.deriveKeys(masterPassword, account.kdfSalt, account.kdfParams);
+  return { status: "unlocked", account, vaultKey: await deps.vault.unwrapVaultKey(encryptionKey, account.wrappedVaultKey) };
+}
+
+/** Locks: the vault key leaves native memory. Output: the locked session. */
+export function lock<Key>(deps: SessionDeps<Key>, state: SessionState<Key>): SessionState<Key> {
+  deps.forgetKeys();
+  return state.status === "unlocked" ? { status: "locked", account: state.account } : state;
+}
+
+/** Logs out here and on the server. The token is forgotten even if the server can't be reached. */
+export async function logOut<Key>(deps: SessionDeps<Key>): Promise<SessionState<Key>> {
+  deps.forgetKeys();
+  await deps.api.logout().catch(() => {});
+  await forgetToken(deps);
+  return { status: "loggedOut" };
+}
+
+/** Input: the vault key. Output: every item, decrypted, sorted later by the screen. */
+export async function loadVault<Key>(deps: SessionDeps<Key>, vaultKey: Key): Promise<VaultEntry[]> {
+  const { items } = await fetchChangesSince(deps.api, 0);
+  return Promise.all(items.map((row) => decryptRow(deps.vault, vaultKey, row)));
+}
+
+/** True when an error means the master password was wrong. */
+export function isWrongPassword(error: unknown): boolean {
+  return error instanceof DecryptionError;
+}
+
+async function forgetToken<Key>(deps: SessionDeps<Key>) {
+  deps.useToken(null);
+  await deps.tokens.write(null);
+}
+
+function withoutToken(response: AccountResponse): Account {
+  const { sessionToken: _token, ...account } = response;
+  return account;
+}
+
+async function decryptRow<Key>(vault: VaultCrypto<Key>, vaultKey: Key, row: VaultItemResponse): Promise<VaultEntry> {
+  const base = { id: row.id, revision: row.revision, updatedAt: row.updatedAt, deletedAt: row.deletedAt, size: storedSize(row.data) };
+  try {
+    return { ...base, item: await vault.decryptItem(vaultKey, row.id, row.data) };
+  } catch {
+    // Corrupted or tampered with: shown as unreadable, never as someone else's data.
+    return { ...base, item: null };
+  }
+}

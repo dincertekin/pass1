@@ -330,4 +330,8 @@ export const EN = {
   "devices.unknownDevice": "Unknown device",
   "devices.unknownBrowser": "Unknown browser",
   "devices.browserOnOs": "{browser} on {os}",
+
+  "mobile.checkingCrypto": "Checking this device's encryption…",
+  "mobile.cryptoFailed": "This device's encryption didn't pass pass1's checks, so pass1 won't open a vault here. Update the app and try again.",
+  "mobile.noServer": "This version of the app doesn't know which pass1 server to use.",
 } as const satisfies Record<string, string | { one?: string; other: string }>;
