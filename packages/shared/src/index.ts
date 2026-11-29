@@ -9,3 +9,4 @@ export * from "./billing";
 export * from "./content-security-policy";
 export * from "./desktop-bridge";
 export * from "./proof-of-work";
+export * from "./server-address";
