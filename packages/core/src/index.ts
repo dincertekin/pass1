@@ -10,4 +10,4 @@ export { EN } from "./i18n/en";
 export { createTranslator, placeholdersOf, type Message, type MessageKey, type MessageParams, type Messages, type Translate } from "./i18n/translate";
 export { PLAN_FEATURES } from "./plan-features";
 export { itemFromForm, type ItemFields } from "./item-form";
-export { loadStrengthChecker, MIN_MASTER_PASSWORD_SCORE, type PasswordStrength, type StrengthChecker } from "./password-strength";
+export { createStrengthChecker, loadStrengthChecker, MIN_MASTER_PASSWORD_SCORE, type PasswordStrength, type StrengthChecker, type ZxcvbnModules } from "./password-strength";
