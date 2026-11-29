@@ -1,3 +1,4 @@
+/// <reference types="node" />
 // Writes Tests/Pass1VaultReaderTests/Fixtures/vault-cache.json: an offline vault file made by
 // the real TypeScript crypto, so the Swift reader is tested against what the app writes.
 // Run from the repository root: npx tsx apps/mobile/autofill/make-fixture.mts
