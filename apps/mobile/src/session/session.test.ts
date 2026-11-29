@@ -621,6 +621,19 @@ describe("Changing the vault offline", () => {
     expect((await load(session)).pendingCount).toBe(0);
   });
 
+  it("never sends a queued change this vault key didn't make, so a tampered file can't wreck an item", async () => {
+    const session = await offlineAfterSync();
+    const [entry] = (await load(session)).entries;
+    await saveItem(deps, session.account, session.vaultKey, entry!, { ...entry!.item!, password: "real-edit" });
+    const file = JSON.parse(cacheText!);
+    file.pending[0].data.ciphertext = file.pending[0].data.ciphertext.replace(/^..../, "AAAA");
+    cacheText = JSON.stringify(file);
+    server.state.reachable = true;
+
+    expect((await load(session)).pendingCount).toBe(0);
+    expect((await serverPasswords(session.vaultKey))[0]!.password).toBe("gh-secret-111");
+  });
+
   it("sends a change made back online after the ones still waiting, in order", async () => {
     const session = await offlineAfterSync();
     const [entry] = (await load(session)).entries;

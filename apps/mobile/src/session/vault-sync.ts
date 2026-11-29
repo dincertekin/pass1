@@ -196,6 +196,9 @@ async function sendOne<Key>(deps: SessionDeps<Key>, vaultKey: Key, cached: Vault
   }
   // This phone's own earlier send already arrived; only its answer was lost.
   if (onServer && onServer.data.ciphertext === change.data.ciphertext) return [onServer];
+  // Only send what this vault key made. Anyone able to write the offline file could otherwise
+  // queue garbage that replaces a real item on the server.
+  if (!(await opensWith(deps.vault, vaultKey, change))) return [];
 
   const revision = sentRevisions.get(change.id) ?? change.baseRevision;
   if (revision === null) return [await deps.api.createItem({ id: change.id, data: change.data })];
@@ -207,6 +210,16 @@ async function sendOne<Key>(deps: SessionDeps<Key>, vaultKey: Key, cached: Vault
     if (error instanceof ApiRequestError && error.code === "NOT_FOUND") return [await keepAsNewItem(deps, vaultKey, change, false)];
     if (!isConflict(error)) throw error;
     return [await keepAsNewItem(deps, vaultKey, change, true)];
+  }
+}
+
+/** True when a queued save decrypts with this vault key, which means this phone made it. */
+async function opensWith<Key>(vault: VaultCrypto<Key>, vaultKey: Key, change: Extract<PendingChange, { kind: "save" }>): Promise<boolean> {
+  try {
+    await vault.decryptItem(vaultKey, change.id, change.data);
+    return true;
+  } catch {
+    return false;
   }
 }
 
