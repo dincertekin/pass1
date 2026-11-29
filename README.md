@@ -122,7 +122,8 @@ apps/api          Fastify + TypeScript REST API, Drizzle ORM on Postgres (PGlite
 apps/web          React + TypeScript + Vite client
 apps/desktop      Electron desktop app: the web build served from inside the app, hardened
 apps/mobile       Expo (React Native) phone app; its native modules: pass1-crypto (crypto and
-                  Face ID), pass1-clipboard (copying), pass1-vault-cache (the offline vault)
+                  Face ID), pass1-clipboard (copying), pass1-vault-cache (the offline vault);
+                  autofill/ is the iOS AutoFill extension in Swift, added by plugins/
 apps/e2e          Playwright end-to-end tests against the production build, web and desktop
 ```
 
@@ -138,6 +139,7 @@ npm run dev:web     # web app on http://localhost:5173
 npm run dev:desktop # the desktop app, against the API on localhost:3000 (start dev:api first)
 npm run ios -w @pass1/mobile  # the phone app in the iOS Simulator (needs Xcode and CocoaPods), against
                               # the API on localhost:3000; EXPO_PUBLIC_PASS1_SERVER_URL sets another server
+(cd apps/mobile/autofill && swift test)  # the AutoFill extension's vault reader, on this Mac
 npm run mail:dev    # once: starts Mailpit in Docker, which catches sign-up emails (http://localhost:8025)
 npm run test:e2e    # builds, then runs the browser tests (uses your installed Google Chrome)
 ```
