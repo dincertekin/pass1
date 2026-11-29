@@ -13,7 +13,8 @@ import { join } from "node:path";
 const XCODE_DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer";
 // Apple's Liquid Glass icon (Icon Composer). The packager compiles it with actool from Xcode 26
 // or later and keeps pass1.icns for older macOS. Edit it in Icon Composer (inside Xcode).
-const LIQUID_GLASS_ICON = join("icons", "liquid-glass", "pass1.icon");
+// Shared with the iPhone app (design/app-icon/README.md).
+const LIQUID_GLASS_ICON = join("..", "..", "design", "app-icon", "pass1.icon");
 
 /**
  * True when actool can compile the Liquid Glass icon here: macOS with Xcode 26 or later.
