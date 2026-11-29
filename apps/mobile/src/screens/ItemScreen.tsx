@@ -1,15 +1,17 @@
 import { displayName, safeHref, type VaultEntry } from "@pass1/core";
 import { useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { clipboard } from "../clipboard/app-clipboard";
 import { t } from "../i18n";
 import { Notice } from "../ui/controls";
 import { RADIUS, useColors } from "../ui/theme";
 
-// One item's details. The password stays hidden until asked for.
-// TODO: copying a password, with the clipboard cleared after a while like the web
-// (lib/clipboard.ts). React Native has no clipboard of its own; it needs expo-clipboard.
+// One item's details. The password stays hidden until asked for; copying clears the clipboard
+// again after a while (clipboard/clipboard.ts).
 
-function Row({ label, value, mono, action }: { label: string; value: string; mono?: boolean; action?: { label: string; onPress: () => void } }) {
+type RowAction = { label: string; title: string; onPress: () => void };
+
+function Row({ label, value, mono, actions = [] }: { label: string; value: string; mono?: boolean; actions?: RowAction[] }) {
   const color = useColors();
   return (
     <View style={[styles.row, { borderColor: color("border") }]}>
@@ -17,11 +19,11 @@ function Row({ label, value, mono, action }: { label: string; value: string; mon
         <Text style={[styles.label, { color: color("muted") }]}>{label.toUpperCase()}</Text>
         <Text selectable={false} style={[styles.value, { color: color("text") }, mono && styles.mono]}>{value}</Text>
       </View>
-      {action ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={action.label} onPress={action.onPress} style={styles.action}>
-          <Text style={{ color: color("accent"), fontWeight: "600" }}>{action.label}</Text>
+      {actions.map((action) => (
+        <Pressable key={action.label} accessibilityRole="button" accessibilityLabel={action.label} onPress={action.onPress} style={styles.action}>
+          <Text style={{ color: color("accent"), fontWeight: "600" }}>{action.title}</Text>
         </Pressable>
-      ) : null}
+      ))}
     </View>
   );
 }
@@ -42,14 +44,25 @@ export function ItemScreen({ entry, onBack }: { entry: VaultEntry; onBack: () =>
         <Notice>{t("item.undecryptable")}</Notice>
       ) : (
         <View style={[styles.card, { backgroundColor: color("surface"), borderColor: color("border") }]}>
-          {item.username ? <Row label={t("item.username")} value={item.username} /> : null}
+          {item.username ? (
+            <Row
+              label={t("item.username")}
+              value={item.username}
+              actions={[{ label: t("item.copyUsername"), title: t("mobile.copy"), onPress: () => void clipboard.copy(item.username!, t("item.username")) }]}
+            />
+          ) : null}
           <Row
             label={t("item.password")}
             value={revealed ? item.password : "•".repeat(12)}
             mono
-            action={{ label: revealed ? t("item.hidePassword") : t("item.showPassword"), onPress: () => setRevealed((shown) => !shown) }}
+            actions={[
+              { label: revealed ? t("item.hidePassword") : t("item.showPassword"), title: revealed ? t("mobile.hide") : t("mobile.show"), onPress: () => setRevealed((shown) => !shown) },
+              { label: t("item.copyPassword"), title: t("mobile.copy"), onPress: () => void clipboard.copy(item.password, t("item.password")) },
+            ]}
           />
-          {item.url ? <Row label={t("item.website")} value={item.url} action={href ? { label: t("item.openWebsite"), onPress: () => void Linking.openURL(href) } : undefined} /> : null}
+          {item.url ? (
+            <Row label={t("item.website")} value={item.url} actions={href ? [{ label: t("item.openWebsite"), title: t("mobile.open"), onPress: () => void Linking.openURL(href) }] : []} />
+          ) : null}
         </View>
       )}
       {item?.notes ? (
