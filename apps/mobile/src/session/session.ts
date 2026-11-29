@@ -5,7 +5,7 @@
 // Keychain. Like the web, it keeps no keys at rest: unlocking always needs the master password,
 // and locking drops the vault key from native memory.
 
-import { DecryptionError, type VaultCrypto } from "@pass1/crypto";
+import { DecryptionError, type VaultCrypto, type VaultItem } from "@pass1/crypto";
 import { ApiRequestError, fetchChangesSince, type ApiClient, type VaultEntry } from "@pass1/core";
 import { storedSize, type AccountResponse, type VaultItemResponse } from "@pass1/shared";
 
@@ -99,6 +99,32 @@ export async function loadVault<Key>(deps: SessionDeps<Key>, vaultKey: Key): Pro
   return Promise.all(items.map((row) => decryptRow(deps.vault, vaultKey, row)));
 }
 
+/**
+ * Saves an item: a new one when `existing` is null, otherwise an edit of it.
+ * Input: the vault key and the item. Output: the saved entry, as the server now has it.
+ * An edit names the revision it's based on; if another device changed the item since, the
+ * server refuses with CONFLICT (see isConflict) instead of overwriting the newer version.
+ */
+export async function saveItem<Key>(deps: SessionDeps<Key>, vaultKey: Key, existing: VaultEntry | null, item: VaultItem): Promise<VaultEntry> {
+  if (existing) {
+    const data = await deps.vault.encryptItem(vaultKey, existing.id, item);
+    return toEntry(await deps.api.updateItem(existing.id, { data, revision: existing.revision }), item);
+  }
+  // Made here, before encrypting, because the ID is bound into the ciphertext.
+  const id = deps.vault.newItemId();
+  return toEntry(await deps.api.createItem({ id, data: await deps.vault.encryptItem(vaultKey, id, item) }), item);
+}
+
+/** Moves an item to the trash. Output: the entry as it now is. */
+export async function trashItem<Key>(deps: SessionDeps<Key>, entry: VaultEntry): Promise<VaultEntry> {
+  return toEntry(await deps.api.trashItem(entry.id), entry.item);
+}
+
+/** True when a save was refused because the item changed on another device. */
+export function isConflict(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.code === "CONFLICT";
+}
+
 /** True when an error means the master password was wrong. */
 export function isWrongPassword(error: unknown): boolean {
   return error instanceof DecryptionError;
@@ -114,12 +140,15 @@ function withoutToken(response: AccountResponse): Account {
   return account;
 }
 
+function toEntry(row: VaultItemResponse, item: VaultItem | null): VaultEntry {
+  return { id: row.id, revision: row.revision, updatedAt: row.updatedAt, deletedAt: row.deletedAt, size: storedSize(row.data), item };
+}
+
 async function decryptRow<Key>(vault: VaultCrypto<Key>, vaultKey: Key, row: VaultItemResponse): Promise<VaultEntry> {
-  const base = { id: row.id, revision: row.revision, updatedAt: row.updatedAt, deletedAt: row.deletedAt, size: storedSize(row.data) };
   try {
-    return { ...base, item: await vault.decryptItem(vaultKey, row.id, row.data) };
+    return toEntry(row, await vault.decryptItem(vaultKey, row.id, row.data));
   } catch {
     // Corrupted or tampered with: shown as unreadable, never as someone else's data.
-    return { ...base, item: null };
+    return toEntry(row, null);
   }
 }

@@ -9,11 +9,12 @@ import { SERVER_URL } from "./config";
 import { nativeCryptoProvider } from "./crypto/native-provider";
 import { errorMessage } from "./error-message";
 import { t } from "./i18n";
+import { EditorScreen } from "./screens/EditorScreen";
 import { ItemScreen } from "./screens/ItemScreen";
 import { LoginScreen, UnlockScreen } from "./screens/AuthScreen";
 import { VaultScreen } from "./screens/VaultScreen";
 import { createAppSession } from "./session/app-session";
-import { loadVault, lock, logIn, logOut, restoreSession, unlock, type SessionDeps, type SessionState } from "./session/session";
+import { loadVault, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, type SessionDeps, type SessionState } from "./session/session";
 import { Button, Notice } from "./ui/controls";
 import { useColors } from "./ui/theme";
 
@@ -53,6 +54,13 @@ function Vault({ deps, vaultKey, onLock }: { deps: SessionDeps; vaultKey: string
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [open, setOpen] = useState<VaultEntry | null>(null);
+  // "new" for a new item, an entry for editing it, null when not editing.
+  const [editing, setEditing] = useState<VaultEntry | "new" | null>(null);
+
+  /** Puts a saved or trashed entry into the list, replacing its old version. */
+  function remember(saved: VaultEntry) {
+    setEntries((current) => [...(current ?? []).filter((entry) => entry.id !== saved.id), saved]);
+  }
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -67,8 +75,39 @@ function Vault({ deps, vaultKey, onLock }: { deps: SessionDeps; vaultKey: string
 
   useEffect(() => void refresh(), [refresh]);
 
-  if (open) return <ItemScreen entry={open} onBack={() => setOpen(null)} />;
-  return <VaultScreen entries={entries} error={error} refreshing={refreshing} onRefresh={() => void refresh()} onOpen={setOpen} onLock={onLock} />;
+  if (editing) {
+    return (
+      <EditorScreen
+        entry={editing === "new" ? null : editing}
+        onCancel={() => setEditing(null)}
+        onReload={() => void refresh().then(() => (setEditing(null), setOpen(null)))}
+        onSave={async (item) => {
+          const saved = await saveItem(deps, vaultKey, editing === "new" ? null : editing, item);
+          remember(saved);
+          setEditing(null);
+          setOpen(saved);
+        }}
+      />
+    );
+  }
+  if (open) {
+    return (
+      <ItemScreen
+        entry={open}
+        onBack={() => setOpen(null)}
+        onEdit={() => setEditing(open)}
+        onTrash={() =>
+          void trashItem(deps, open).then(
+            (trashed) => (remember(trashed), setOpen(null)),
+            (caught) => setError(errorMessage(caught)),
+          )
+        }
+      />
+    );
+  }
+  return (
+    <VaultScreen entries={entries} error={error} refreshing={refreshing} onRefresh={() => void refresh()} onOpen={setOpen} onNew={() => setEditing("new")} onLock={onLock} />
+  );
 }
 
 function Pass1({ serverUrl }: { serverUrl: string }) {

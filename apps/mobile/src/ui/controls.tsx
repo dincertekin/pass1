@@ -4,7 +4,7 @@ import { RADIUS, useColors } from "./theme";
 
 // The few controls the screens share: a labeled field, a button, a message box.
 
-export function Field({ label, ...props }: TextInputProps & { label: string }) {
+export function Field({ label, style, ...props }: TextInputProps & { label: string }) {
   const color = useColors();
   return (
     <View style={styles.field}>
@@ -13,7 +13,7 @@ export function Field({ label, ...props }: TextInputProps & { label: string }) {
         placeholderTextColor={color("muted")}
         autoCapitalize="none"
         autoCorrect={false}
-        style={[styles.input, { color: color("text"), backgroundColor: color("surface"), borderColor: color("border-strong") }]}
+        style={[styles.input, { color: color("text"), backgroundColor: color("surface"), borderColor: color("border-strong") }, style]}
         accessibilityLabel={label}
         {...props}
       />
