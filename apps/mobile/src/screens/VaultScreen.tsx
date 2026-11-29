@@ -1,11 +1,21 @@
-import { displayName, hostOf, inSection, matchesQuery, sortByName, tileColor, TILE_COLOR_VALUES, type VaultEntry } from "@pass1/core";
+import { displayName, hasIssue, hostOf, inSection, matchesQuery, SECTION_MESSAGES, sortByName, tileColor, TILE_COLOR_VALUES, type ItemHealth, type MessageKey, type Section, type VaultEntry } from "@pass1/core";
 import { useMemo, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, useColorScheme, View } from "react-native";
 import { t } from "../i18n";
 import { Notice } from "../ui/controls";
 import { RADIUS, useColors } from "../ui/theme";
 
-// The vault: search and the list of items (not the trash). Tapping one opens it.
+// The vault: search, the sections (all, favorites, password health, trash) and the list of
+// items in the chosen one. Tapping an item opens it.
+
+const SECTIONS: Section[] = ["all", "favorites", "health", "trash"];
+
+const EMPTY_MESSAGES: Record<Section, MessageKey> = {
+  all: "list.vaultEmpty",
+  favorites: "list.noFavorites",
+  health: "list.nothingToFix",
+  trash: "list.trashEmpty",
+};
 
 function Tile({ entry }: { entry: VaultEntry }) {
   const scheme = useColorScheme() === "dark" ? "dark" : "light";
@@ -22,8 +32,40 @@ function Tile({ entry }: { entry: VaultEntry }) {
   );
 }
 
-export function VaultScreen({ entries, error, offline, refreshing, onRefresh, onOpen, onNew, onSettings, onLock }: {
+/** The list's second line: in the health section, what's wrong; elsewhere, the website or username. */
+function subtitle(entry: VaultEntry, section: Section, health: ItemHealth | undefined): string {
+  if (section === "health" && health) {
+    const problems = [health.strength === "weak" ? t("strength.weak") : null, health.reusedWith.length > 0 ? t("health.reused") : null];
+    return problems.filter(Boolean).join(" · ");
+  }
+  return hostOf(entry.item?.url) ?? entry.item?.username ?? "";
+}
+
+function SectionPicker({ section, onChange }: { section: Section; onChange: (section: Section) => void }) {
+  const color = useColors();
+  return (
+    <View accessibilityRole="tablist" style={styles.sections}>
+      {SECTIONS.map((option) => {
+        const selected = option === section;
+        return (
+          <Pressable
+            key={option}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            onPress={() => onChange(option)}
+            style={[styles.sectionChip, { backgroundColor: selected ? color("accent-soft") : color("sunken"), borderColor: selected ? color("accent-line") : "transparent" }]}
+          >
+            <Text style={{ color: selected ? color("accent") : color("text"), fontWeight: selected ? "700" : "500", fontSize: 14 }}>{t(SECTION_MESSAGES[option])}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function VaultScreen({ entries, health, error, offline, refreshing, onRefresh, onOpen, onNew, onSettings, onLock }: {
   entries: VaultEntry[] | null;
+  health: Map<string, ItemHealth>;
   error: string | null;
   /** The server couldn't be reached, so the list is the copy on this phone. */
   offline: boolean;
@@ -36,7 +78,11 @@ export function VaultScreen({ entries, error, offline, refreshing, onRefresh, on
 }) {
   const color = useColors();
   const [query, setQuery] = useState("");
-  const visible = useMemo(() => (entries ?? []).filter((entry) => inSection(entry, "all") && matchesQuery(entry, query)).sort(sortByName), [entries, query]);
+  const [section, setSection] = useState<Section>("all");
+  const visible = useMemo(
+    () => (entries ?? []).filter((entry) => inSection(entry, section, hasIssue(health.get(entry.id))) && matchesQuery(entry, query)).sort(sortByName),
+    [entries, health, section, query],
+  );
   const total = (entries ?? []).filter((entry) => inSection(entry, "all")).length;
 
   return (
@@ -66,6 +112,7 @@ export function VaultScreen({ entries, error, offline, refreshing, onRefresh, on
         onChangeText={setQuery}
         style={[styles.search, { backgroundColor: color("sunken"), color: color("text") }]}
       />
+      <SectionPicker section={section} onChange={setSection} />
       {error ? <View style={styles.error}><Notice>{error}</Notice></View> : null}
       {offline && !error ? <View style={styles.error}><Notice tone="warning">{t("mobile.offline")}</Notice></View> : null}
       <FlatList
@@ -74,14 +121,17 @@ export function VaultScreen({ entries, error, offline, refreshing, onRefresh, on
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         contentContainerStyle={styles.list}
         ListEmptyComponent={
-          entries === null ? undefined : <Text style={[styles.empty, { color: color("muted") }]}>{query ? t("list.noMatches", { query }) : t("list.vaultEmpty")}</Text>
+          entries === null ? undefined : <Text style={[styles.empty, { color: color("muted") }]}>{query ? t("list.noMatches", { query }) : t(EMPTY_MESSAGES[section])}</Text>
         }
         renderItem={({ item: entry }) => (
           <Pressable accessibilityRole="button" onPress={() => onOpen(entry)} style={({ pressed }) => [styles.row, pressed && { backgroundColor: color("sunken") }]}>
             <Tile entry={entry} />
             <View style={styles.rowText}>
-              <Text numberOfLines={1} style={[styles.name, { color: color("text") }]}>{displayName(entry) ?? t("item.unreadable")}</Text>
-              <Text numberOfLines={1} style={{ color: color("muted") }}>{hostOf(entry.item?.url) ?? entry.item?.username ?? ""}</Text>
+              <Text numberOfLines={1} style={[styles.name, { color: color("text") }]}>
+                {displayName(entry) ?? t("item.unreadable")}
+                {entry.item?.favorite ? <Text style={{ color: color("warning") }}>{" ★"}</Text> : null}
+              </Text>
+              <Text numberOfLines={1} style={{ color: section === "health" ? color("warning") : color("muted") }}>{subtitle(entry, section, health.get(entry.id))}</Text>
             </View>
           </Pressable>
         )}
@@ -98,6 +148,8 @@ const styles = StyleSheet.create({
   lock: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 },
   search: { marginHorizontal: 20, marginTop: 14, marginBottom: 6, height: 44, borderRadius: RADIUS.lg, paddingHorizontal: 12, fontSize: 16 },
   error: { paddingHorizontal: 20, paddingVertical: 6 },
+  sections: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 20, paddingVertical: 8 },
+  sectionChip: { borderRadius: 16, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
   list: { paddingHorizontal: 12, paddingBottom: 40 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 8, paddingVertical: 10, borderRadius: RADIUS.lg },
   tile: { width: 40, height: 40, borderRadius: RADIUS.lg, alignItems: "center", justifyContent: "center" },

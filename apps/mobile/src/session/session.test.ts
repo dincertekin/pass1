@@ -2,7 +2,7 @@ import { ApiRequestError, type ApiClient } from "@pass1/core";
 import { createVaultCrypto, webCryptoProvider } from "@pass1/crypto";
 import { KDF_LIMITS } from "@pass1/shared";
 import { beforeEach, describe, expect, it } from "vitest";
-import { isConflict, isWrongPassword, loadVault, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps } from "./session";
+import { deleteForever, isConflict, isWrongPassword, loadVault, restoreItem, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps } from "./session";
 
 // The phone's session logic, on Node: the browser's crypto provider (which passes the same
 // conformance checks as the phone's) and a fake server that keeps one account and its items.
@@ -94,14 +94,25 @@ async function makeServer(kdfParams = FAST_KDF) {
       touch(id);
       return state.items[index]!;
     },
+    restoreItem: async (id: string) => {
+      online();
+      const index = state.items.findIndex((row) => row.id === id);
+      state.items[index] = { ...state.items[index]!, deletedAt: null, revision: state.items[index]!.revision + 1 };
+      touch(id);
+      return state.items[index]!;
+    },
+    deleteItem: async (id: string) => {
+      online();
+      deleteItemForever(id);
+    },
   } as unknown as ApiClient;
   /** Another device deletes an item forever (emptying the trash). */
-  const deleteForever = (id: string) => {
+  const deleteItemForever = (id: string) => {
     state.items = state.items.filter((row) => row.id !== id);
     state.changedAt.delete(id);
     state.deletedForever.push({ id, version: ++state.version });
   };
-  return { api, state, deleteForever, touch };
+  return { api, state, deleteForever: deleteItemForever, touch };
 }
 
 let server: Awaited<ReturnType<typeof makeServer>>;
@@ -240,6 +251,28 @@ describe("Adding and editing items on the phone", () => {
     const [entry] = await entriesOf(session);
     expect((await trashItem(deps, session.account, entry!)).deletedAt).not.toBeNull();
   });
+
+  it("restores an item from the trash", async () => {
+    const session = await unlocked();
+    const trashed = await trashItem(deps, session.account, (await entriesOf(session))[0]!);
+    expect((await restoreItem(deps, session.account, trashed)).deletedAt).toBeNull();
+    expect((await entriesOf(session))[0]!.deletedAt).toBeNull();
+  });
+
+  it("deletes an item forever, from the server and from this phone", async () => {
+    const session = await unlocked();
+    const [entry] = await entriesOf(session);
+    await deleteForever(deps, session.account, entry!);
+    expect(server.state.items).toEqual([]);
+    expect(await entriesOf(session)).toEqual([]);
+  });
+
+  it("stars an item as a favorite, which is saved encrypted like any other edit", async () => {
+    const session = await unlocked();
+    const [entry] = await entriesOf(session);
+    await saveItem(deps, session.account, session.vaultKey, entry!, { ...entry!.item!, favorite: true });
+    expect((await entriesOf(session))[0]!.item?.favorite).toBe(true);
+  });
 });
 
 describe("Unlocking with Face ID", () => {
@@ -339,6 +372,14 @@ describe("Opening the vault offline", () => {
     server.state.reachable = false;
     const names = (await loadVault(deps, session.account, session.vaultKey)).entries.map((entry) => entry.item?.name).sort();
     expect(names).toEqual(["Bank", "GitHub"]);
+  });
+
+  it("forgets an item deleted forever on this phone, offline too", async () => {
+    const session = await syncedOnce();
+    const [entry] = (await loadVault(deps, session.account, session.vaultKey)).entries;
+    await deleteForever(deps, session.account, entry!);
+    server.state.reachable = false;
+    expect((await loadVault(deps, session.account, session.vaultKey)).entries).toEqual([]);
   });
 
   it("still says the server can't be reached when nothing was synced yet", async () => {

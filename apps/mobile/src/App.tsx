@@ -15,9 +15,10 @@ import { BIOMETRIC_LABELS, SettingsScreen } from "./screens/SettingsScreen";
 import { LoginScreen, UnlockScreen, type BiometricOption } from "./screens/AuthScreen";
 import { VaultScreen } from "./screens/VaultScreen";
 import { createAppSession } from "./session/app-session";
-import { loadVault, lock, logIn, logOut, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps, type SessionState } from "./session/session";
+import { deleteForever, loadVault, lock, logIn, logOut, restoreItem, restoreSession, saveItem, trashItem, unlock, unlockWithBiometrics, type Account, type SessionDeps, type SessionState } from "./session/session";
 import { Button, Notice } from "./ui/controls";
 import { useColors } from "./ui/theme";
+import { useVaultHealth } from "./vault/use-vault-health";
 
 // The phone app's root: which screen shows, and the rules around it.
 // - This device's crypto must pass every conformance check before a vault is opened.
@@ -25,6 +26,9 @@ import { useColors } from "./ui/theme";
 //   shows the unlock screen, never passwords.
 
 type CryptoState = "checking" | "ready" | "failed";
+
+// One shared empty list, so the health hook doesn't see a "new" vault on every render before loading.
+const NO_ENTRIES: VaultEntry[] = [];
 type Screen = { status: "starting" } | { status: "unreachable"; message: string } | SessionState;
 
 /** Runs every conformance check. Output: true only if all pass. */
@@ -73,10 +77,25 @@ function Vault({ deps, account, vaultKey, onLock, onLogOut }: { deps: SessionDep
   // "new" for a new item, an entry for editing it, null when not editing.
   const [editing, setEditing] = useState<VaultEntry | "new" | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const health = useVaultHealth(entries ?? NO_ENTRIES);
 
   /** Puts a saved or trashed entry into the list, replacing its old version. */
   function remember(saved: VaultEntry) {
     setEntries((current) => [...(current ?? []).filter((entry) => entry.id !== saved.id), saved]);
+  }
+
+  /** Runs a change to the open item. Output: nothing; a failure shows on the vault screen. */
+  function change(action: () => Promise<VaultEntry | null>, closeAfter: boolean) {
+    void action().then(
+      (changed) => {
+        if (changed) remember(changed);
+        setOpen(closeAfter ? null : changed);
+      },
+      (caught) => {
+        setError(errorMessage(caught));
+        setOpen(null);
+      },
+    );
   }
 
   const refresh = useCallback(async () => {
@@ -124,19 +143,24 @@ function Vault({ deps, account, vaultKey, onLock, onLogOut }: { deps: SessionDep
     return (
       <ItemScreen
         entry={open}
+        health={health.get(open.id)}
         onBack={() => setOpen(null)}
         onEdit={() => setEditing(open)}
-        onTrash={() =>
-          void trashItem(deps, account, open).then(
-            (trashed) => (remember(trashed), setOpen(null)),
-            (caught) => setError(errorMessage(caught)),
-          )
+        onFavorite={() => change(() => saveItem(deps, account, vaultKey, open, { ...open.item!, favorite: !open.item!.favorite }), false)}
+        onTrash={() => change(() => trashItem(deps, account, open), true)}
+        onRestore={() => change(() => restoreItem(deps, account, open), true)}
+        onDeleteForever={() =>
+          change(async () => {
+            await deleteForever(deps, account, open);
+            setEntries((current) => (current ?? []).filter((entry) => entry.id !== open.id));
+            return null;
+          }, true)
         }
       />
     );
   }
   return (
-    <VaultScreen entries={entries} error={error} offline={offline} refreshing={refreshing} onRefresh={() => void refresh()} onOpen={setOpen} onNew={() => setEditing("new")} onSettings={() => setSettingsOpen(true)} onLock={onLock} />
+    <VaultScreen entries={entries} health={health} error={error} offline={offline} refreshing={refreshing} onRefresh={() => void refresh()} onOpen={setOpen} onNew={() => setEditing("new")} onSettings={() => setSettingsOpen(true)} onLock={onLock} />
   );
 }
 
