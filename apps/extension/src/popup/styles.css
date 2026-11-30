@@ -1,0 +1,15 @@
+/* The web app's design tokens (generated from packages/core/src/design-tokens.ts), so the
+   extension looks like the same product. */
+@import "../../../web/src/styles/tokens.css";
+
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  @apply m-0 w-[360px] bg-bg font-sans text-sm text-text antialiased;
+}
+
+:focus-visible {
+  @apply outline-2 outline-offset-2 outline-accent;
+}

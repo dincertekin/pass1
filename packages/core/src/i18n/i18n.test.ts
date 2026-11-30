@@ -8,7 +8,7 @@ import { createTranslator, placeholdersOf, type Messages } from "./translate";
 const LANGUAGES: Record<string, Messages> = { en: EN };
 
 // Where messages are used: the shared code and every app's source.
-const SOURCE_DIRS = ["..", "../../../../apps/web/src", "../../../../apps/desktop/src", "../../../../apps/mobile/src"].map((dir) => new URL(dir, import.meta.url).pathname);
+const SOURCE_DIRS = ["..", "../../../../apps/web/src", "../../../../apps/desktop/src", "../../../../apps/mobile/src", "../../../../apps/extension/src"].map((dir) => new URL(dir, import.meta.url).pathname);
 
 function sourceText(dir: string): string {
   return readdirSync(dir, { withFileTypes: true })
