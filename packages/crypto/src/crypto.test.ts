@@ -16,6 +16,8 @@ import {
   openExport,
   rewrapVaultKey,
   unwrapVaultKey,
+  unwrapVaultKeyBytes,
+  importVaultKey,
   type EncryptedBlob,
   type KdfParams,
   type VaultItem,
@@ -75,6 +77,18 @@ describe("vault key", () => {
 
     const wrong = await deriveKeys("hunter3", salt, FAST);
     await expect(unwrapVaultKey(wrong.encryptionKey, wrappedVaultKey)).rejects.toThrow(DecryptionError);
+  });
+
+  it("can be carried as raw bytes for the browser extension's session, and opens the same items", async () => {
+    const { encryptionKey } = await deriveKeys("hunter2", generateSalt(), FAST);
+    const { vaultKey, wrappedVaultKey } = await createVaultKey(encryptionKey);
+    const blob = await encryptItem(vaultKey, ID, item);
+
+    const raw = await unwrapVaultKeyBytes(encryptionKey, wrappedVaultKey);
+    expect(raw).toHaveLength(32);
+    const imported = await importVaultKey(raw);
+    expect(imported.extractable).toBe(false);
+    expect(await decryptItem(imported, ID, blob)).toEqual(item);
   });
 
   it("is non-extractable", async () => {

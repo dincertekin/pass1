@@ -11,6 +11,7 @@ import {
   newItemId,
   rewrapVaultKey,
   unwrapVaultKey,
+  unwrapVaultKeyBytes,
   type EncryptedBlob,
   type VaultItem,
 } from "./vault";
@@ -27,6 +28,9 @@ export function createVaultCrypto<Key>(provider: CryptoProvider<Key>) {
     newItemId: () => newItemId(provider),
     createVaultKey: (encryptionKey: Key) => createVaultKey(provider, encryptionKey),
     unwrapVaultKey: (encryptionKey: Key, wrappedVaultKey: EncryptedBlob) => unwrapVaultKey(provider, encryptionKey, wrappedVaultKey),
+    unwrapVaultKeyBytes: (encryptionKey: Key, wrappedVaultKey: EncryptedBlob) => unwrapVaultKeyBytes(provider, encryptionKey, wrappedVaultKey),
+    /** Turns raw vault key bytes back into a key that can't be read out (see unwrapVaultKeyBytes). */
+    importVaultKey: (raw: Uint8Array) => provider.importAesKey(raw),
     rewrapVaultKey: (oldEncryptionKey: Key, wrappedVaultKey: EncryptedBlob, newEncryptionKey: Key) =>
       rewrapVaultKey(provider, oldEncryptionKey, wrappedVaultKey, newEncryptionKey),
     encryptItem: (vaultKey: Key, itemId: string, item: VaultItem) => encryptItem(provider, vaultKey, itemId, item),

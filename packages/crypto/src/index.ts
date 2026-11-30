@@ -27,6 +27,8 @@ export const {
   newItemId,
   createVaultKey,
   unwrapVaultKey,
+  unwrapVaultKeyBytes,
+  importVaultKey,
   rewrapVaultKey,
   encryptItem,
   decryptItem,
