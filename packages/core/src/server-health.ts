@@ -1,4 +1,4 @@
-// Telling a pass1 server from a typo or some other website, before the phone uses it.
+// Telling a pass1 server from a typo or some other website, before an app uses it.
 
 // A server that hasn't answered by then is treated as not answering at all.
 const HEALTH_CHECK_TIMEOUT_MS = 10_000;

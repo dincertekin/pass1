@@ -2,7 +2,7 @@ import { parseServerAddress } from "@pass1/shared";
 import { useState } from "react";
 import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text } from "react-native";
 import { t } from "../i18n";
-import { answersLikePass1 } from "../server/server-health";
+import { answersLikePass1 } from "@pass1/core";
 import { BackButton, Button, Field, Notice } from "../ui/controls";
 import { useColors } from "../ui/theme";
 
