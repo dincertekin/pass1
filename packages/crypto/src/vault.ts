@@ -92,6 +92,17 @@ export async function unwrapVaultKey<Key>(provider: CryptoProvider<Key>, encrypt
 }
 
 /**
+ * The vault key's raw bytes, for the one place that must keep it outside a CryptoKey: the browser
+ * extension's chrome.storage.session, which lives in memory only and survives the popup closing.
+ * Everywhere else, use unwrapVaultKey: its key can't be read back at all.
+ * Input: the encryption key and the wrapped vault key. Output: 32 bytes. The caller zeroes them
+ * as soon as they're stored. Throws DecryptionError for a wrong master password.
+ */
+export async function unwrapVaultKeyBytes<Key>(provider: CryptoProvider<Key>, encryptionKey: Key, wrappedVaultKey: EncryptedBlob): Promise<Uint8Array<ArrayBuffer>> {
+  return decryptBytes(provider, encryptionKey, wrappedVaultKey, VAULT_KEY_AAD);
+}
+
+/**
  * Re-encrypts the vault key under a new encryption key, for changing the master password.
  * Items don't need re-encrypting: they stay encrypted with the same vault key.
  *
