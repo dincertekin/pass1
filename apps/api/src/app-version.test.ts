@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createTestApp } from "./test-helpers.js";
 
-const MIN = { ios: "1.4.0", android: "1.2.0", desktop: "1.0.0" };
+const MIN = { ios: "1.4.0", android: "1.2.0", desktop: "1.0.0", extension: "1.0.0" };
 
 async function healthAs(client?: string) {
   const ctx = await createTestApp({}, { minAppVersions: MIN });

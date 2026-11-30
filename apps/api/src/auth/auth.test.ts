@@ -435,6 +435,45 @@ describe("Apps signing in with a token", () => {
   });
 });
 
+describe("The browser extension signing in", () => {
+  const EXTENSION = { origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop" };
+
+  async function extensionLogin(authKey: string) {
+    return ctx.app.inject({ method: "POST", url: "/api/auth/login", headers: EXTENSION, payload: { email: "ada@example.com", authKey, appSession: { deviceName: "Chrome extension" } } });
+  }
+
+  it("gets a token like an app, and changes the vault with it", async () => {
+    const { body } = await registered();
+    const res = await extensionLogin(body.authKey);
+    expect(res.statusCode).toBe(200);
+    expect(sessionCookie(res)).toBeUndefined();
+    const created = await ctx.app.inject({
+      method: "POST",
+      url: "/api/vault/items",
+      headers: { ...EXTENSION, authorization: `Bearer ${res.json().sessionToken}` },
+      payload: { id: crypto.randomUUID(), data: { v: 1, iv: b64(12), ciphertext: b64(272) } },
+    });
+    expect(created.statusCode).toBe(201);
+  });
+
+  it("is refused when it carries the web's cookie, so it can't be used for cross-site requests", async () => {
+    const { token: cookieToken } = await registered();
+    const res = await ctx.app.inject({ method: "POST", url: "/api/auth/logout", headers: EXTENSION, cookies: { [COOKIE]: cookieToken } });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it("doesn't let a web page that only looks like an extension in", async () => {
+    const { body } = await registered();
+    const res = await ctx.app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { origin: "https://chrome-extension.example" },
+      payload: { email: "ada@example.com", authKey: body.authKey, appSession: { deviceName: "Fake" } },
+    });
+    expect(res.statusCode).toBe(403);
+  });
+});
+
 describe("deleteExpiredSessions", () => {
   it("removes expired sessions of every user and keeps live ones", async () => {
     await registered("ada@example.com");
