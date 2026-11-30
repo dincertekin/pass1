@@ -102,7 +102,7 @@ Yes. It runs on one Linux server with Docker Compose: HTTPS, the app, Postgres a
 Yes: from Chrome, Edge, Safari, Bitwarden and 1Password, and from pass1's own encrypted export.
 
 **Does it work on my phone?**
-Yes, in your phone's browser: the vault rearranges itself for small screens. There's no browser extension yet; it's on the roadmap.
+Yes, in your phone's browser: the vault rearranges itself for small screens. An iPhone app with AutoFill and a browser extension for Chrome are being built; see the [roadmap](docs/cross-platform-roadmap.md).
 
 **Is it free?**
 The code is open source under the MIT license, and hosting it yourself costs nothing. A hosted service with free and paid [plans](docs/plans.md) is being prepared; the paid features aren't built yet.
@@ -124,6 +124,7 @@ apps/desktop      Electron desktop app: the web build served from inside the app
 apps/mobile       Expo (React Native) phone app; its native modules: pass1-crypto (crypto and
                   Face ID), pass1-clipboard (copying), pass1-vault-cache (the offline vault);
                   autofill/ is the iOS AutoFill extension in Swift, added by plugins/
+apps/extension    Browser extension (Chrome, Manifest V3): log in, unlock, fill and copy
 apps/e2e          Playwright end-to-end tests against the production build, web and desktop
 ```
 
@@ -140,6 +141,7 @@ npm run dev:desktop # the desktop app, against the API on localhost:3000 (start 
 npm run ios -w @pass1/mobile  # the phone app in the iOS Simulator (needs Xcode and CocoaPods), against
                               # the API on localhost:3000; EXPO_PUBLIC_PASS1_SERVER_URL sets another server
 (cd apps/mobile/autofill && swift test)  # the AutoFill extension's vault reader, on this Mac
+npm run build -w @pass1/extension  # then chrome://extensions → Developer mode → Load unpacked → apps/extension/dist
 npm run mail:dev    # once: starts Mailpit in Docker, which catches sign-up emails (http://localhost:8025)
 npm run test:e2e    # builds, then runs the browser tests (uses your installed Google Chrome)
 ```
@@ -158,14 +160,14 @@ The app itself is built: vault, crypto, import and export, sessions, a strict CS
 - [ ] `security.txt`, a vulnerability disclosure policy, a status page
 - [ ] Reproducible builds, with a published hash of every release
 - [ ] TOTP 2FA and passkeys for logging in
-- [ ] Browser extension
+- [x] Browser extension for Chrome, first version (filling, copying); Firefox and Safari next
 - [ ] Independent security audit, with the report published
 
 ## Contributing
 
 Issues and pull requests are welcome. Start with [Getting started](#getting-started); `npm test` runs everything. Please report security issues privately, as described in [SECURITY.md](SECURITY.md), not in a public issue.
 
-Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): what changed, in plain words`, for example `feat(vault): sync only what changed` or `fix(api): refuse an expired session`. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`. Scopes are the package or app: `crypto`, `shared`, `api`, `web`, `e2e`, `deploy`, or an area such as `vault` or `billing`. Mark security fixes with `fix(security):` once they're public.
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): what changed, in plain words`, for example `feat(vault): sync only what changed` or `fix(api): refuse an expired session`. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`. Scopes are the package or app: `crypto`, `shared`, `core`, `api`, `web`, `desktop`, `mobile`, `extension`, `e2e`, `deploy`, or an area such as `vault` or `billing`. Mark security fixes with `fix(security):` once they're public.
 
 ## Would you like to support pass1?
 
