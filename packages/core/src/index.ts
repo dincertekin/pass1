@@ -14,3 +14,4 @@ export { createStrengthChecker, loadStrengthChecker, MIN_MASTER_PASSWORD_SCORE, 
 export { generatorSettingsShape, parseGeneratorSettings, type GeneratorSettings } from "./generator-settings";
 export { describeUserAgent, isPhone } from "./user-agent";
 export { isLoginForPage } from "./site-match";
+export { answersLikePass1 } from "./server-health";
