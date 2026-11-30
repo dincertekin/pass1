@@ -3,7 +3,7 @@ import rateLimit from "@fastify/rate-limit";
 import { sql } from "drizzle-orm";
 import Fastify, { type FastifyInstance } from "fastify";
 import { accountRoutes } from "./account/routes.js";
-import { MIN_SUPPORTED_APP_VERSION, type AppPlatform } from "@pass1/shared";
+import { isExtensionOrigin, MIN_SUPPORTED_APP_VERSION, type AppPlatform } from "@pass1/shared";
 import { registerAppVersionCheck } from "./app-version.js";
 import { authRoutes } from "./auth/routes.js";
 import { sessionCookieName } from "./auth/sessions.js";
@@ -74,13 +74,16 @@ export async function buildApp(appDeps: AppDeps) {
   // - a request from another origin is refused;
   // - a request without an Origin header is allowed only without our cookie. Browsers always send
   //   Origin when changing data, so these come from apps, which authenticate with a bearer
-  //   token that no other site can make a browser send.
+  //   token that no other site can make a browser send;
+  // - pass1's browser extension is one of those apps: its Origin (chrome-extension://...) can't
+  //   come from a web page, and it too is allowed only without our cookie.
   app.addHook("onRequest", async (request) => {
     // Paddle's webhook comes from Paddle's servers, not the web app; its signature proves it instead.
     if (request.url === WEBHOOK_PATH || !UNSAFE_METHODS.has(request.method)) return;
     const origin = request.headers.origin;
     const hasSessionCookie = request.cookies[sessionCookieName(config)] !== undefined;
-    if (origin === undefined ? hasSessionCookie : origin !== config.WEB_ORIGIN) {
+    const actsAsApp = origin === undefined || isExtensionOrigin(origin);
+    if (actsAsApp ? hasSessionCookie : origin !== config.WEB_ORIGIN) {
       throw new ApiError(403, "FORBIDDEN", "Request origin not allowed.");
     }
   });

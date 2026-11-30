@@ -8,7 +8,7 @@ import { z } from "zod";
 
 export const CLIENT_HEADER = "pass1-client";
 
-export const APP_PLATFORMS = ["ios", "android", "desktop"] as const;
+export const APP_PLATFORMS = ["ios", "android", "desktop", "extension"] as const;
 export type AppPlatform = (typeof APP_PLATFORMS)[number];
 
 /** The oldest app version the API still supports, per platform. No apps exist yet, so 0.0.0. */
@@ -16,6 +16,7 @@ export const MIN_SUPPORTED_APP_VERSION: Record<AppPlatform, string> = {
   ios: "0.0.0",
   android: "0.0.0",
   desktop: "0.0.0",
+  extension: "0.0.0",
 };
 
 const VERSION_PATTERN = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;

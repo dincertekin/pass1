@@ -1,5 +1,6 @@
 import {
   checkSignupRequestSchema,
+  isExtensionOrigin,
   loginRequestSchema,
   preloginRequestSchema,
   registerRequestSchema,
@@ -194,10 +195,12 @@ function proofOfWorkMessage(result: ProofOfWorkResult): string {
 /**
  * Browsers get a cookie, never a bearer token: a token could be copied out of the page by
  * injected script, and a cookie can't. Browsers always send an Origin header here and can't
- * remove it, so an app session asked for with one is refused.
+ * remove it, so an app session asked for with one is refused. pass1's browser extension is the
+ * exception: its pages aren't web pages, and its Origin can't be sent by one.
  */
 function refuseAppSessionFromBrowser(request: FastifyRequest, appSession: AppSession | undefined) {
-  if (appSession && request.headers.origin !== undefined) {
+  const origin = request.headers.origin;
+  if (appSession && origin !== undefined && !isExtensionOrigin(origin)) {
     throw new ApiError(400, "VALIDATION_FAILED", "App sessions can't be started from a browser.");
   }
 }
