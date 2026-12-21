@@ -10,32 +10,35 @@ Expo ships breaking changes every SDK release. APIs you remember are likely rena
 
 ## Commands
 
-Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
+This app is the `@pass1/mobile` workspace of an npm-workspaces monorepo. Use npm, not bun, yarn or pnpm. Run `npx expo …` commands from `apps/mobile`, and the npm scripts from the repository root:
 
 ```bash
-npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
-npx expo-doctor             # diagnose dependency and config issues
-npx expo install --fix      # fix incompatible package versions
+npx expo install <package>          # ALWAYS use instead of npm install: resolves SDK-compatible versions
+npx expo install --fix              # fix incompatible package versions
+npx expo-doctor                     # diagnose dependency and config issues
+npm run ios -w @pass1/mobile        # build and run in the iOS Simulator (needs Xcode and CocoaPods)
+npm run typecheck -w @pass1/mobile  # typecheck
+npm test -w @pass1/mobile           # vitest
+(cd apps/mobile/autofill && swift test)   # the AutoFill extension's Swift vault reader
 ```
 
-Run lint and typecheck before declaring any task done.
+There's no linter. Run typecheck and tests before declaring any task done, and the root `npm run typecheck` and `npm test` when you change a shared package.
 
-## Navigation & Routing
+## Screens and navigation
 
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
+There is no navigation library, and no Expo Router. Don't add one without being asked. `src/App.tsx` decides which screen shows from the session state (starting, logged out, locked, unlocked) and, once unlocked, from which item, editor or settings panel is open. Screens live in `src/screens/` and receive data and callbacks as props. This is deliberate: locking or logging out swaps the whole tree, so no screen holding decrypted data stays mounted.
 
-## Building with EAS
+Shared logic (API client, sync, health, item forms, generator settings, UI text, design tokens) comes from `@pass1/core`, `@pass1/crypto` and `@pass1/shared`. Put new logic there when the web app or the extension could use it, not in `src/`.
 
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
+## Builds
+
+Builds are local, with `expo run:ios` (`npm run ios -w @pass1/mobile`). There's no EAS setup (`eas.json`) and no over-the-air updates. Don't add either without being asked. OTA updates would change the code that handles the vault without a store review, which matters for a password manager.
 
 ## Rules
 
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
+- `ios/` and `android/` are generated (Continuous Native Generation) and gitignored. Never create or edit them by hand. Configure native behavior in `app.json` and config plugins: `plugins/with-autofill-extension.js` adds the iOS AutoFill target from `autofill/Extension/`.
+- The app uses its own native modules in `modules/` (`pass1-crypto`, `pass1-clipboard`, `pass1-vault-cache`), so it never runs in Expo Go. It always needs a development build (`npm run ios -w @pass1/mobile`).
+- `pass1-crypto` is the app's crypto provider. It must keep passing every check in `@pass1/crypto`'s `conformance.ts`, which the app runs on the device before opening a vault.
+- The Swift vault reader in `autofill/` reads the file the app writes. When the vault format or the login-matching rule (`isLoginForPage` in `@pass1/core`) changes, update the Swift side, then regenerate its fixture with `npx tsx apps/mobile/autofill/make-fixture.mts` from the repository root.
+- The repository root's AGENTS.md has the security rules that apply here too.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
